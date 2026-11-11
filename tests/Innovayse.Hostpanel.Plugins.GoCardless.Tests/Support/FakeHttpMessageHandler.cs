@@ -4,8 +4,8 @@ using System.Text;
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 
 /// <summary>
-/// The fake GoCardless: answers canned JSON per method and path and records every request. A route with several
-/// replies answers them in order and repeats the last one; a request to a route nobody set up fails the test loudly.
+/// The fake GoCardless: answers canned JSON per method and path and records every request. A route with several replies
+/// answers them in order and repeats the last one; a request to a route nobody set up fails the test loudly.
 /// </summary>
 internal sealed class FakeHttpMessageHandler : HttpMessageHandler
 {
@@ -25,6 +25,33 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     /// </param>
     public void Reply(HttpMethod method, string path, HttpStatusCode status, string body, string? apiKey = null)
     {
+        Enqueue(method, path, apiKey, new FakeReply(status, body));
+    }
+
+    /// <summary>
+    /// Sets up a route whose request is interrupted before it is answered: it fails or waits, as the interruption says.
+    /// </summary>
+    /// <param name="method">The HTTP method of the route.</param>
+    /// <param name="path">The absolute path of the route, without the query.</param>
+    /// <param name="interruption">
+    /// What happens to the request; it throws to fail the request or waits for its cancellation.
+    /// </param>
+    /// <param name="apiKey">
+    /// The token the interruption is for; <see langword="null"/> interrupts a call made with any token.
+    /// </param>
+    public void Interrupt(
+        HttpMethod method, string path, Func<CancellationToken, Task> interruption, string? apiKey = null)
+    {
+        Enqueue(method, path, apiKey, new FakeReply(HttpStatusCode.OK, string.Empty, interruption));
+    }
+
+    /// <summary>Adds a reply to the sequence of a route.</summary>
+    /// <param name="method">The HTTP method of the route.</param>
+    /// <param name="path">The absolute path of the route.</param>
+    /// <param name="apiKey">The token the reply is for, or <see langword="null"/> for any.</param>
+    /// <param name="reply">The reply.</param>
+    private void Enqueue(HttpMethod method, string path, string? apiKey, FakeReply reply)
+    {
         var key = RouteKey(method, path, apiKey is null ? null : "Bearer " + apiKey);
         if (!_routes.TryGetValue(key, out var queue))
         {
@@ -32,7 +59,7 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             _routes[key] = queue;
         }
 
-        queue.Enqueue(new FakeReply(status, body));
+        queue.Enqueue(reply);
     }
 
     /// <summary>Counts the requests received on a route.</summary>
@@ -80,6 +107,11 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         }
 
         var reply = queue.Count > 1 ? queue.Dequeue() : queue.Peek();
+        if (reply.Interruption is not null)
+        {
+            await reply.Interruption(cancellationToken);
+        }
+
         return new HttpResponseMessage(reply.Status)
         {
             Content = new StringContent(reply.Body, Encoding.UTF8, "application/json"),

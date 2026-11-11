@@ -16,9 +16,9 @@ internal static class GoCardlessHosts
     private const string SandboxHostedPageHost = "pay-sandbox.gocardless.com";
 
     /// <summary>
-    /// Tells whether an address is an <c>https</c> URL on the hosted page host of the mode, and on
-    /// no other host. It must use the default https port and carry no user information, so it cannot
-    /// reach another service on the same host or hide the real host behind a name.
+    /// Tells whether an address is an <c>https</c> URL on the hosted page host of the mode, and on no other host. It
+    /// must use the default https port and carry no user information, so it cannot reach another service on the same
+    /// host or hide the real host behind a name.
     /// </summary>
     /// <param name="mode">The mode whose hosted page host is expected.</param>
     /// <param name="url">The address to check; may be <see langword="null"/>.</param>

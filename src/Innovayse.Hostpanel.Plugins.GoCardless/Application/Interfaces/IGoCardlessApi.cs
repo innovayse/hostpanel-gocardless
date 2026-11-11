@@ -4,14 +4,13 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Application.Interfaces;
 
 /// <summary>
-/// The calls this plugin makes to GoCardless. The application layer depends on this port, never on the HTTP client
-/// behind it.
+/// The calls this plugin makes to GoCardless. The application layer depends on this port, never on the HTTP client.
 /// </summary>
 internal interface IGoCardlessApi
 {
     /// <summary>
-    /// Creates a billing request for one payment. A repeat under the same
-    /// idempotency key answers the billing request the first call created.
+    /// Creates a billing request for one payment. A repeat under the same idempotency key answers the billing request
+    /// that the first call created, so a retry never creates a second one.
     /// </summary>
     /// <param name="instruction">The payment to start.</param>
     /// <param name="currency">The currency to charge in.</param>
@@ -53,9 +52,9 @@ internal interface IGoCardlessApi
     /// <param name="paymentId">The payment id.</param>
     /// <param name="amountMinor">The amount to refund, in minor units.</param>
     /// <param name="totalAmountConfirmation">
-    /// What the payment will have refunded in total once this refund is made, in minor units.
-    /// GoCardless refuses the refund when it does not match what it has refunded plus this amount,
-    /// so two refunds made without knowledge of each other cannot both go through.
+    /// What the payment will have refunded in total once this refund is made, in minor units. GoCardless refuses the
+    /// refund when it does not match what it has refunded plus this amount, so two refunds made without knowledge of
+    /// each other cannot both go through.
     /// </param>
     /// <param name="hostRefundId">
     /// The host's refund id, stored in the metadata of the refund so a retry can find it.

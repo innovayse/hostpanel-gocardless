@@ -7,22 +7,10 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
 /// A call to GoCardless failed: GoCardless refused it, answered with something unreadable, did not answer, or answered
 /// something the plugin will not act on. The message names the operation, the kind of failure, the HTTP status and
 /// GoCardless's error type and reason codes, and nothing else: no free text from the response, no credential and no
-/// payer data.
+/// payer data, whatever the response held.
 /// </summary>
 internal sealed class GoCardlessApiException : Exception
 {
-    /// <summary>The error type GoCardless gives for a request that names something that does not exist.</summary>
-    public const string InvalidApiUsage = "invalid_api_usage";
-
-    /// <summary>The error reason GoCardless gives for a resource that does not exist.</summary>
-    public const string ResourceNotFound = "resource_not_found";
-
-    /// <summary>
-    /// The error reason GoCardless gives when a call repeats an idempotency key that an earlier call already used to
-    /// create a resource.
-    /// </summary>
-    public const string IdempotentCreationConflict = "idempotent_creation_conflict";
-
     /// <summary>Initializes the exception.</summary>
     /// <param name="operation">What was being done, for example <c>create billing request</c>.</param>
     /// <param name="kind">Why the call failed.</param>
@@ -71,21 +59,24 @@ internal sealed class GoCardlessApiException : Exception
     public string? ConflictingResourceId { get; }
 
     /// <summary>
-    /// Gets a value indicating whether GoCardless answered that the
-    /// resource does not exist: HTTP 404 with the error type
-    /// <see cref="InvalidApiUsage"/> and the reason <see cref="ResourceNotFound"/>. Any other 404, such as one from a
-    /// proxy or a wrong address, is not that answer.
+    /// Gets a value indicating whether GoCardless answered that the resource does not exist: HTTP 404 with the error
+    /// type and reason that <see cref="GoCardlessErrorCodes"/> names for it. Any other 404, such as one from a proxy or
+    /// a wrong address, is not that answer.
     /// </summary>
     public bool IsResourceNotFound =>
-        HttpStatus == HttpStatusCode.NotFound && ErrorType == InvalidApiUsage && Reason == ResourceNotFound;
+        HttpStatus == HttpStatusCode.NotFound
+        && ErrorType == GoCardlessErrorCodes.InvalidApiUsage
+        && Reason == GoCardlessErrorCodes.ResourceNotFound;
 
     /// <summary>
     /// Gets the id of the resource an earlier call created under the same idempotency key, when this failure is exactly
-    /// that conflict (HTTP 409 with the reason <see cref="IdempotentCreationConflict"/> and an id); otherwise
-    /// <see langword="null"/>.
+    /// that conflict (HTTP 409 with the reason that <see cref="GoCardlessErrorCodes"/> names, and an id); otherwise
+    /// <see langword="null"/>, which is the case for every other failure.
     /// </summary>
     public string? IdempotentConflictResourceId =>
-        HttpStatus == HttpStatusCode.Conflict && Reason == IdempotentCreationConflict ? ConflictingResourceId : null;
+        HttpStatus == HttpStatusCode.Conflict && Reason == GoCardlessErrorCodes.IdempotentCreationConflict
+            ? ConflictingResourceId
+            : null;
 
     /// <summary>Builds the message from the parts that are safe to show.</summary>
     /// <param name="operation">What was being done.</param>

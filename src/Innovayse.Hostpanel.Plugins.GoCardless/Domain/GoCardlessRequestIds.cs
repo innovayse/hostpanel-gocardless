@@ -15,7 +15,7 @@ internal static class GoCardlessRequestIds
 
     /// <summary>
     /// The separator between the fields that are hashed; none of them can contain a line break, so two different sets
-    /// never hash alike.
+    /// of fields never hash to the same digest.
     /// </summary>
     private const char FieldSeparator = '\n';
 
@@ -23,8 +23,8 @@ internal static class GoCardlessRequestIds
     /// Builds the key for creating a billing request. It is a digest of everything that defines the payment, so the
     /// same request repeated after a timeout meets the first billing request, while a request with a changed amount,
     /// currency, return address or fallback choice is a new key and never gets the earlier billing request back. The
-    /// full digest is used and nothing is cut off, so two long order numbers that differ only at the end
-    /// cannot collide.
+    /// full digest is used and nothing is cut off, so two long order numbers that differ only at the end cannot
+    /// collide, which keeps two payments apart.
     /// </summary>
     /// <param name="orderNumber">The host's order number.</param>
     /// <param name="amountMinor">The amount in minor units.</param>

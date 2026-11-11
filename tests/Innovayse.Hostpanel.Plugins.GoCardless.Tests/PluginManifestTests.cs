@@ -27,8 +27,8 @@ public sealed class PluginManifestTests
     private static PluginManifest Load()
     {
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "plugin.json"));
-        return JsonSerializer.Deserialize<PluginManifest>(text, Options) ?? throw new InvalidOperationException(
-            "plugin.json did not read as a manifest.");
+        return JsonSerializer.Deserialize<PluginManifest>(text, Options)
+            ?? throw new InvalidOperationException("plugin.json did not read as a manifest.");
     }
 
     /// <summary>
@@ -48,9 +48,9 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest declares no routes, no capabilities and no external origins, and the
-    /// gateway implements no endpoint interface: the SDK gives a callback no way to
-    /// settle a payment, so settlement is the host's polling of the status.
+    /// The manifest declares no routes, no capabilities and no external origins, and the gateway implements no endpoint
+    /// interface: the SDK gives a callback no way to settle a payment, so settlement is the host's polling of the
+    /// status, which always reads GoCardless's own state.
     /// </summary>
     [Fact]
     public void Manifest_Routes_AreNoneAndSoAreCapabilitiesAndExternalOrigins()
@@ -101,8 +101,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The settings are typed: both tokens are secrets, the mode and the currency
-    /// are selects and the fallback is a boolean that defaults to on.
+    /// The settings are typed: both tokens are secrets, the mode and the currency are selects and the fallback is a
+    /// boolean that defaults to on, so a fresh install has the fallback enabled.
     /// </summary>
     [Fact]
     public void Manifest_Settings_AreTyped()
@@ -145,8 +145,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// Every currency the select offers is one the code can charge in,
-    /// none is offered twice, and the default is one of them.
+    /// Every currency the select offers is one the code can charge in, none is offered twice, and the default is one of
+    /// them, so the select never offers a currency that is refused.
     /// </summary>
     [Fact]
     public void Manifest_Currencies_AreOnesTheCodeCanCharge()
@@ -202,8 +202,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest names an icon inside the package, a hex colour for the fallback block, and the icon file ships
-    /// and is a plain SVG: an <c>svg</c> root, no script, no event handler and no reference outside the document.
+    /// The manifest names an icon inside the package, a hex colour for the fallback block, and the icon file ships and
+    /// is a plain SVG: an <c>svg</c> root, no script, no event handler and no reference outside the document.
     /// </summary>
     [Fact]
     public void Manifest_Icon_IsAPlainSvgInsideThePackage()

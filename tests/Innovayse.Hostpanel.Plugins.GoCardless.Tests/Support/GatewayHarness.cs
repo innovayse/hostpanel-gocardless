@@ -15,7 +15,8 @@ internal sealed class GatewayHarness
 
     /// <summary>Initializes the harness.</summary>
     /// <param name="overrides">Settings to replace; a <see langword="null"/> value removes the setting.</param>
-    public GatewayHarness(IReadOnlyDictionary<string, string?>? overrides = null)
+    /// <param name="time">The clock the request timeouts run on; the system clock when omitted.</param>
+    public GatewayHarness(IReadOnlyDictionary<string, string?>? overrides = null, TimeProvider? time = null)
     {
         var settings = new Dictionary<string, string?>
         {
@@ -32,7 +33,7 @@ internal sealed class GatewayHarness
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         Factory = new FakeHttpClientFactory(new HttpClient(Handler));
-        Gateway = new GoCardlessPaymentGateway(configuration, Logger, Factory);
+        Gateway = new GoCardlessPaymentGateway(configuration, Logger, Factory, time ?? TimeProvider.System);
     }
 
     /// <summary>Gets the fake GoCardless the gateway talks to.</summary>

@@ -20,6 +20,7 @@ src/Innovayse.Hostpanel.Plugins.<Name>/
     Configuration/             setting keys and client options
     Dtos/                      the vendor's JSON shapes, mapped to Domain types before they leave
     Exceptions/                typed vendor failures
+      Enums/                   the kinds of failure, with explicit values, so a caller tells them apart
 tests/Innovayse.Hostpanel.Plugins.<Name>.Tests/   mirrors src/, plus Architecture/ and Support/
 ```
 

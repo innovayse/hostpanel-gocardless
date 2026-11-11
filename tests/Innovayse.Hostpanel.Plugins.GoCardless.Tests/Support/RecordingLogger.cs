@@ -3,8 +3,8 @@ using Microsoft.Extensions.Logging;
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 
 /// <summary>
-/// A logger that keeps every formatted line with its level, so a
-/// test can assert what a log line says and does not carry.
+/// A logger that keeps every formatted line with its level, so a test can assert both what a log line says and what it
+/// must never carry, such as a token or a body.
 /// </summary>
 /// <typeparam name="T">The category type, as in <see cref="ILogger{TCategoryName}"/>.</typeparam>
 internal sealed class RecordingLogger<T> : ILogger<T>

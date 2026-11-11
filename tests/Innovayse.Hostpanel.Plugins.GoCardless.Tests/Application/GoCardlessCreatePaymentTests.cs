@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
+using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
@@ -56,8 +57,8 @@ public sealed class GoCardlessCreatePaymentTests
     }
 
     /// <summary>
-    /// The billing request carries the amount as a whole number of minor
-    /// units, the currency, the fallback and the order number.
+    /// The billing request carries the amount as a whole number of minor units, the currency, the fallback and the
+    /// order number of the host's invoice.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -102,8 +103,9 @@ public sealed class GoCardlessCreatePaymentTests
         await harness.Gateway.CreatePaymentAsync(Instruction with { Description = longText }, CancellationToken.None);
 
         var sent = JsonDocument.Parse(BillingRequestBody(harness)).RootElement;
-        var description = sent.GetProperty("billing_requests").GetProperty("payment_request").GetProperty(
-            "description");
+        var billingRequest = sent.GetProperty("billing_requests");
+        var paymentRequest = billingRequest.GetProperty("payment_request");
+        var description = paymentRequest.GetProperty("description");
         Assert.Equal(GoCardlessDescriptions.MaxLength, description.GetString()?.Length);
     }
 
@@ -194,7 +196,7 @@ public sealed class GoCardlessCreatePaymentTests
     {
         var harness = new GatewayHarness();
         var conflict = GoCardlessSamples.Error(
-            "invalid_state", GoCardlessApiException.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId);
+            "invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId);
         harness.Handler.Reply(
             HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Conflict, conflict);
         var earlier = GoCardlessSamples.BillingRequest("pending", null);
@@ -240,8 +242,8 @@ public sealed class GoCardlessCreatePaymentTests
     }
 
     /// <summary>
-    /// An amount that is not above zero, or does not fit the 32-bit
-    /// integer GoCardless takes, is refused before any call.
+    /// An amount that is not above zero, or does not fit the 32-bit integer GoCardless takes, is refused before any
+    /// call, so nothing is sent.
     /// </summary>
     /// <param name="amountMinor">The amount in minor units.</param>
     /// <returns>A task that completes when the assertions have run.</returns>

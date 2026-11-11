@@ -8,7 +8,7 @@ public sealed class GoCardlessHostsTests
 {
     /// <summary>
     /// Only an https address on exactly the hosted page host of the mode, on the default port and with no user
-    /// information, is accepted.
+    /// information, is accepted; every other address is refused.
     /// </summary>
     /// <param name="sandbox">Whether the mode asked about is the sandbox; otherwise it is live.</param>
     /// <param name="url">The address.</param>

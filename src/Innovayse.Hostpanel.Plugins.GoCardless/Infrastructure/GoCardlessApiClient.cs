@@ -55,12 +55,17 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// <summary>Structured logger; the token and bodies are never logged.</summary>
     private readonly ILogger _logger;
 
+    /// <summary>The clock the request timeout runs on, so a test can drive it.</summary>
+    private readonly TimeProvider _time;
+
     /// <summary>Initializes the client.</summary>
     /// <param name="http">HTTP client used for every call.</param>
     /// <param name="mode">The environment, which decides the API host.</param>
     /// <param name="accessToken">The GoCardless access token of that environment.</param>
     /// <param name="logger">Structured logger.</param>
-    public GoCardlessApiClient(HttpClient http, GoCardlessMode mode, string accessToken, ILogger logger)
+    /// <param name="time">The clock the request timeout runs on.</param>
+    public GoCardlessApiClient(
+        HttpClient http, GoCardlessMode mode, string accessToken, ILogger logger, TimeProvider time)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(accessToken);
 
@@ -68,6 +73,7 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         _mode = mode;
         _accessToken = accessToken;
         _logger = logger;
+        _time = time;
     }
 
     /// <inheritdoc/>
@@ -239,12 +245,12 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
             request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
         }
 
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(RequestTimeout);
+        using var timer = new CancellationTokenSource(RequestTimeout, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
         try
         {
-            using var response = await _http.SendAsync(request, timeout.Token);
-            var text = await response.Content.ReadAsStringAsync(timeout.Token);
+            using var response = await _http.SendAsync(request, linked.Token);
+            var text = await response.Content.ReadAsStringAsync(linked.Token);
             if (response.IsSuccessStatusCode)
             {
                 return text;

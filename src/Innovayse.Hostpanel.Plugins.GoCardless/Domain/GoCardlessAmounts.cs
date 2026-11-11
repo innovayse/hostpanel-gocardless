@@ -1,9 +1,9 @@
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 
 /// <summary>
-/// The amounts GoCardless takes and reports: whole numbers of the currency minor unit
-/// that fit a 32-bit integer. The host works in <see langword="long"/> minor units, so
-/// an amount outside that range is refused instead of wrapped around.
+/// The amounts GoCardless takes and reports: whole numbers of the currency minor unit that fit a 32-bit integer. The
+/// host works in <see langword="long"/> minor units, so an amount outside that range is refused instead of being
+/// wrapped around into a different amount.
 /// </summary>
 internal static class GoCardlessAmounts
 {

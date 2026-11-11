@@ -36,8 +36,8 @@ internal static class RepositoryFiles
     /// <summary>Reads the pixel size of a WebP image from its header.</summary>
     /// <param name="bytes">The file content.</param>
     /// <returns>
-    /// The width and height, or <see langword="null"/> when the
-    /// content is not a lossy, lossless or extended WebP image.
+    /// The width and height, or <see langword="null"/> when the content is not a lossy, lossless or extended WebP
+    /// image, so no size can be read.
     /// </returns>
     public static (int Width, int Height)? ReadWebpSize(byte[] bytes)
     {

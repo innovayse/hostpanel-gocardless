@@ -44,6 +44,9 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <summary>HTTP client used for every call to GoCardless.</summary>
     private readonly HttpClient _http;
 
+    /// <summary>The clock the request timeout of every call runs on.</summary>
+    private readonly TimeProvider _time;
+
     /// <summary>Initializes the gateway; called by the plugin activator.</summary>
     /// <param name="configuration">Composed configuration carrying the integration settings.</param>
     /// <param name="logger">Structured logger.</param>
@@ -52,11 +55,27 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
         IConfiguration configuration,
         ILogger<GoCardlessPaymentGateway> logger,
         IHttpClientFactory httpClientFactory)
+        : this(configuration, logger, httpClientFactory, TimeProvider.System)
+    {
+    }
+
+    /// <summary>Initializes the gateway with the clock its request timeouts run on; tests drive that clock.</summary>
+    /// <param name="configuration">Composed configuration carrying the integration settings.</param>
+    /// <param name="logger">Structured logger.</param>
+    /// <param name="httpClientFactory">Factory for the outbound HTTP client.</param>
+    /// <param name="time">The clock the request timeout of every call runs on.</param>
+    internal GoCardlessPaymentGateway(
+        IConfiguration configuration,
+        ILogger<GoCardlessPaymentGateway> logger,
+        IHttpClientFactory httpClientFactory,
+        TimeProvider time)
         : base(PluginId, configuration, logger)
     {
         ArgumentNullException.ThrowIfNull(httpClientFactory);
+        ArgumentNullException.ThrowIfNull(time);
 
         _http = httpClientFactory.CreateClient(PluginId);
+        _time = time;
     }
 
     /// <inheritdoc/>
@@ -67,8 +86,9 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <exception cref="ArgumentOutOfRangeException">
     /// The amount is zero, negative or does not fit the 32-bit integer GoCardless takes.
     /// </exception>
-    /// <exception cref="GoCardlessApiException">
-    /// GoCardless refused a call, could not be reached, or named a payer address that is not its own hosted page.
+    /// <exception cref="Exception">
+    /// A failure of the GoCardless call: GoCardless refused it, could not be reached, or named a payer address that is
+    /// not its own hosted page, which is never followed.
     /// </exception>
     public async Task<PaymentSession> CreatePaymentAsync(PaymentInstruction instruction, CancellationToken ct)
     {
@@ -115,9 +135,9 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <exception cref="InvalidOperationException">
     /// GoCardless does not know the billing request under the token of the mode, but does under the other mode's token.
     /// </exception>
-    /// <exception cref="GoCardlessApiException">
-    /// GoCardless refused a call, or the look under the other mode's token, for a reason other than a missing billing
-    /// request, or could not be reached.
+    /// <exception cref="Exception">
+    /// A failure of the GoCardless call, or of the look under the other mode's token: a refusal for a reason other than
+    /// a missing billing request, or GoCardless could not be reached in time. It is never read as declined.
     /// </exception>
     public async Task<GatewayPaymentStatus> GetStatusAsync(string gatewayOrderId, CancellationToken ct)
     {
@@ -142,9 +162,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Not supported: this overload carries no refund id, so a repeat
-    /// could not be told from a new refund. The host calls
-    /// <see cref="RefundAsync(RefundInstruction, CancellationToken)"/> instead.
+    /// Not supported: this overload carries no refund id, so a repeat could not be told from a new refund. The host
+    /// calls <see cref="RefundAsync(RefundInstruction, CancellationToken)"/> instead.
     /// </remarks>
     /// <exception cref="NotSupportedException">Always: a GoCardless refund needs the host's refund id.</exception>
     public Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
@@ -160,20 +179,21 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// refund carrying the host's <see cref="RefundInstruction.RefundId"/> in its metadata is looked up and its
     /// reference answered. Otherwise the refund is sent with a digest of the host's refund id as the
     /// <c>Idempotency-Key</c> and with the new refunded total as <c>total_amount_confirmation</c>, which GoCardless
-    /// refuses when it does not match what it has refunded. A total that cannot be read throws and
-    /// nothing is sent. A refund made in the GoCardless dashboard raises the total too, so it can make
-    /// a host refund look like a retry; that refund then throws instead of paying twice.
+    /// refuses when it does not match what it has refunded. A total that cannot be read throws and nothing is sent. A
+    /// refund made in the GoCardless dashboard raises the total too, so it can make a host refund look like a retry;
+    /// that refund then throws instead of paying twice.
     /// </remarks>
     /// <exception cref="ArgumentOutOfRangeException">
     /// The amount is zero, negative or too large, or the already refunded amount is negative or too large.
     /// </exception>
     /// <exception cref="InvalidOperationException">
-    /// The answer is for another billing request or payment, the payment is not settled, is
-    /// in a currency this plugin does not settle in, reports no readable refunded total, or
-    /// the refund total already reached cannot be attributed to this refund.
+    /// The answer is for another billing request or payment, the payment is not settled, is in a currency this plugin
+    /// does not settle in, reports no readable refunded total, or the refund total already reached cannot be attributed
+    /// to this refund, so nothing is sent.
     /// </exception>
-    /// <exception cref="GoCardlessApiException">
-    /// GoCardless refused the refund or could not be reached, or the refund did not happen.
+    /// <exception cref="Exception">
+    /// A failure of the GoCardless call: GoCardless refused the refund or could not be reached, or the refund did not
+    /// happen, so it is never reported as done.
     /// </exception>
     public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
@@ -229,8 +249,7 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <summary>Tells whether a refund status is one that moves, or has moved, money back.</summary>
     /// <param name="status">The parsed refund status.</param>
     /// <returns>
-    /// <see langword="false"/> for a cancelled, bounced, returned or unknown status, which must never be reported as
-    /// done.
+    /// <see langword="false"/> for a cancelled, bounced, returned or unknown status, which is never reported as done.
     /// </returns>
     private static bool IsAccepted(GoCardlessRefundStatus status)
     {
@@ -247,8 +266,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <param name="ct">Cancellation token.</param>
     /// <returns>The id of the earlier refund.</returns>
     /// <exception cref="InvalidOperationException">
-    /// No refund on the first page carries the id, so the total already refunded
-    /// cannot be attributed to this refund and a new one is not risked.
+    /// No refund on the first page carries the id, so the refunded total cannot be attributed to this refund and a new
+    /// one is not risked, because it could pay the payer twice.
     /// </exception>
     private static async Task<string> FindEarlierRefundAsync(
         IGoCardlessApi client, string paymentId, string hostRefundId, CancellationToken ct)
@@ -318,8 +337,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     }
 
     /// <summary>
-    /// Reads the payment of a billing request and checks that it is one that can be refunded: the right payment,
-    /// confirmed or paid out.
+    /// Reads the payment of a billing request and checks that it can be refunded: it is the right payment and it is
+    /// confirmed or paid out, so money is never moved on an unverified payment.
     /// </summary>
     /// <param name="client">The client to ask with.</param>
     /// <param name="billingRequestId">The billing request id, the gateway order id.</param>
@@ -375,8 +394,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <returns>A task that completes when the check is done.</returns>
     /// <exception cref="InvalidOperationException">The billing request exists under the other mode's token.</exception>
     /// <exception cref="GoCardlessApiException">
-    /// GoCardless refused the look under the other token for a reason other
-    /// than a missing billing request, or could not be reached.
+    /// GoCardless refused the look under the other token for a reason other than a missing billing request, or could
+    /// not be reached, so the question stays unanswered.
     /// </exception>
     private async Task ThrowWhenInTheOtherModeAsync(string billingRequestId, CancellationToken ct)
     {
@@ -435,7 +454,7 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
                 $"GoCardless: the '{settingKey}' setting must start with '{GoCardlessAccessTokens.Prefix(mode)}'.");
         }
 
-        return new GoCardlessApiClient(_http, mode, token, Logger);
+        return new GoCardlessApiClient(_http, mode, token, Logger, _time);
     }
 
     /// <summary>Tells whether the token of a mode is saved and has the shape of that mode's token.</summary>

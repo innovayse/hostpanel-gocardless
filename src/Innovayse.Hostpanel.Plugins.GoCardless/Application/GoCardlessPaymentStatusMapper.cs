@@ -61,8 +61,7 @@ internal static class GoCardlessPaymentStatusMapper
     }
 
     /// <summary>
-    /// Maps a payment GoCardless calls confirmed or paid out, failing closed when the amount or currency does not
-    /// check out.
+    /// Maps a payment GoCardless calls confirmed or paid out, failing closed when its amount or currency is not good.
     /// </summary>
     /// <param name="payment">The payment as GoCardless reports it, already known to be the one asked for.</param>
     /// <param name="requestedId">The payment id the billing request names, for the log.</param>

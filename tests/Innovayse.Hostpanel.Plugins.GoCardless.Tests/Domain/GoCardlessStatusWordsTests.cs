@@ -6,44 +6,94 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Domain;
 /// <summary>Reading GoCardless's status words: a word is never read as something it is not.</summary>
 public sealed class GoCardlessStatusWordsTests
 {
-    /// <summary>Every payment status word reads into its own member.</summary>
-    [Fact]
-    public void Parse_PaymentStatusWord_ReadsEveryStatus()
-    {
-        var unknown = GoCardlessPaymentStatus.Unknown;
+    /// <summary>The wire word of every payment status member, so a renamed member cannot change it.</summary>
+    private static readonly IReadOnlyDictionary<GoCardlessPaymentStatus, string> PaymentWords =
+        new Dictionary<GoCardlessPaymentStatus, string>
+        {
+            [GoCardlessPaymentStatus.PendingCustomerApproval] = "pending_customer_approval",
+            [GoCardlessPaymentStatus.PendingSubmission] = "pending_submission",
+            [GoCardlessPaymentStatus.Submitted] = "submitted",
+            [GoCardlessPaymentStatus.Confirmed] = "confirmed",
+            [GoCardlessPaymentStatus.PaidOut] = "paid_out",
+            [GoCardlessPaymentStatus.Cancelled] = "cancelled",
+            [GoCardlessPaymentStatus.CustomerApprovalDenied] = "customer_approval_denied",
+            [GoCardlessPaymentStatus.Failed] = "failed",
+            [GoCardlessPaymentStatus.ChargedBack] = "charged_back",
+        };
 
-        Assert.Equal(
-            GoCardlessPaymentStatus.PendingCustomerApproval,
-            GoCardlessStatusWords.Parse("pending_customer_approval", unknown));
-        Assert.Equal(
-            GoCardlessPaymentStatus.PendingSubmission, GoCardlessStatusWords.Parse("pending_submission", unknown));
-        Assert.Equal(GoCardlessPaymentStatus.Submitted, GoCardlessStatusWords.Parse("submitted", unknown));
-        Assert.Equal(GoCardlessPaymentStatus.Confirmed, GoCardlessStatusWords.Parse("confirmed", unknown));
-        Assert.Equal(GoCardlessPaymentStatus.PaidOut, GoCardlessStatusWords.Parse("paid_out", unknown));
-        Assert.Equal(GoCardlessPaymentStatus.Cancelled, GoCardlessStatusWords.Parse("cancelled", unknown));
-        Assert.Equal(
-            GoCardlessPaymentStatus.CustomerApprovalDenied,
-            GoCardlessStatusWords.Parse("customer_approval_denied", unknown));
-        Assert.Equal(GoCardlessPaymentStatus.Failed, GoCardlessStatusWords.Parse("failed", unknown));
-        Assert.Equal(GoCardlessPaymentStatus.ChargedBack, GoCardlessStatusWords.Parse("charged_back", unknown));
+    /// <summary>The wire word of every billing request status member, written out the same way.</summary>
+    private static readonly IReadOnlyDictionary<GoCardlessBillingRequestStatus, string> BillingRequestWords =
+        new Dictionary<GoCardlessBillingRequestStatus, string>
+        {
+            [GoCardlessBillingRequestStatus.Pending] = "pending",
+            [GoCardlessBillingRequestStatus.ReadyToFulfil] = "ready_to_fulfil",
+            [GoCardlessBillingRequestStatus.Fulfilling] = "fulfilling",
+            [GoCardlessBillingRequestStatus.Fulfilled] = "fulfilled",
+            [GoCardlessBillingRequestStatus.Cancelled] = "cancelled",
+        };
+
+    /// <summary>The wire word of every refund status member, written out the same way.</summary>
+    private static readonly IReadOnlyDictionary<GoCardlessRefundStatus, string> RefundWords =
+        new Dictionary<GoCardlessRefundStatus, string>
+        {
+            [GoCardlessRefundStatus.Created] = "created",
+            [GoCardlessRefundStatus.PendingSubmission] = "pending_submission",
+            [GoCardlessRefundStatus.Submitted] = "submitted",
+            [GoCardlessRefundStatus.Paid] = "paid",
+            [GoCardlessRefundStatus.Cancelled] = "cancelled",
+            [GoCardlessRefundStatus.Bounced] = "bounced",
+            [GoCardlessRefundStatus.FundsReturned] = "funds_returned",
+        };
+
+    /// <summary>Gets one row for every payment status member: its name and its pinned word.</summary>
+    /// <returns>The rows.</returns>
+    public static IEnumerable<object[]> PaymentRows()
+    {
+        return Rows(PaymentWords);
     }
 
-    /// <summary>Billing request and refund status words read into their own members too.</summary>
-    [Fact]
-    public void Parse_BillingRequestOrRefundWord_ReadsItsMember()
+    /// <summary>Gets one row for every billing request status member: its name and its pinned word.</summary>
+    /// <returns>The rows.</returns>
+    public static IEnumerable<object[]> BillingRequestRows()
     {
-        var unknownRequest = GoCardlessBillingRequestStatus.Unknown;
-        var unknownRefund = GoCardlessRefundStatus.Unknown;
+        return Rows(BillingRequestWords);
+    }
 
-        Assert.Equal(
-            GoCardlessBillingRequestStatus.ReadyToFulfil,
-            GoCardlessStatusWords.Parse("ready_to_fulfil", unknownRequest));
-        Assert.Equal(
-            GoCardlessBillingRequestStatus.Fulfilled, GoCardlessStatusWords.Parse("fulfilled", unknownRequest));
-        Assert.Equal(
-            GoCardlessRefundStatus.PendingSubmission, GoCardlessStatusWords.Parse("pending_submission", unknownRefund));
-        Assert.Equal(
-            GoCardlessRefundStatus.FundsReturned, GoCardlessStatusWords.Parse("funds_returned", unknownRefund));
+    /// <summary>Gets one row for every refund status member: its name and its pinned word.</summary>
+    /// <returns>The rows.</returns>
+    public static IEnumerable<object[]> RefundRows()
+    {
+        return Rows(RefundWords);
+    }
+
+    /// <summary>Every payment status member reads from its pinned word.</summary>
+    /// <param name="member">The member name.</param>
+    /// <param name="word">The word GoCardless sends for it.</param>
+    [Theory]
+    [MemberData(nameof(PaymentRows))]
+    public void Parse_PaymentStatusWord_ReadsItsMember(string member, string word)
+    {
+        AssertReads(GoCardlessPaymentStatus.Unknown, member, word);
+    }
+
+    /// <summary>Every billing request status member reads from its pinned word.</summary>
+    /// <param name="member">The member name.</param>
+    /// <param name="word">The word GoCardless sends for it.</param>
+    [Theory]
+    [MemberData(nameof(BillingRequestRows))]
+    public void Parse_BillingRequestStatusWord_ReadsItsMember(string member, string word)
+    {
+        AssertReads(GoCardlessBillingRequestStatus.Unknown, member, word);
+    }
+
+    /// <summary>Every refund status member reads from its pinned word.</summary>
+    /// <param name="member">The member name.</param>
+    /// <param name="word">The word GoCardless sends for it.</param>
+    [Theory]
+    [MemberData(nameof(RefundRows))]
+    public void Parse_RefundStatusWord_ReadsItsMember(string member, string word)
+    {
+        AssertReads(GoCardlessRefundStatus.Unknown, member, word);
     }
 
     /// <summary>
@@ -88,5 +138,31 @@ public sealed class GoCardlessStatusWordsTests
         Assert.Equal(
             GoCardlessBillingRequestStatus.Unknown,
             GoCardlessStatusWords.Parse("confirmed", GoCardlessBillingRequestStatus.Unknown));
+    }
+
+    /// <summary>
+    /// Builds a row for every member of an enum except <c>Unknown</c>, so a member added without a pinned word fails
+    /// the test run instead of going unchecked.
+    /// </summary>
+    /// <typeparam name="TEnum">The status enum.</typeparam>
+    /// <param name="words">The pinned word of each member.</param>
+    /// <returns>The rows of member name and word.</returns>
+    private static IEnumerable<object[]> Rows<TEnum>(IReadOnlyDictionary<TEnum, string> words)
+        where TEnum : struct, Enum
+    {
+        return Enum.GetValues<TEnum>()
+            .Where(member => member.ToString() != "Unknown")
+            .Select(member => new object[] { member.ToString(), words[member] });
+    }
+
+    /// <summary>Asserts that a word reads into the named member of an enum.</summary>
+    /// <typeparam name="TEnum">The status enum.</typeparam>
+    /// <param name="unknown">The member to answer for a word that is not understood.</param>
+    /// <param name="member">The name of the member the word stands for.</param>
+    /// <param name="word">The word GoCardless sends.</param>
+    private static void AssertReads<TEnum>(TEnum unknown, string member, string word)
+        where TEnum : struct, Enum
+    {
+        Assert.Equal(Enum.Parse<TEnum>(member), GoCardlessStatusWords.Parse(word, unknown));
     }
 }

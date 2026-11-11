@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
@@ -9,6 +10,7 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
 using Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Infrastructure;
 
@@ -29,12 +31,20 @@ public sealed class GoCardlessApiClientTests
     /// <param name="handler">The handler that stands in for GoCardless.</param>
     /// <param name="mode">The environment of the client.</param>
     /// <param name="logger">The logger the client writes to; a silent one when omitted.</param>
+    /// <param name="time">The clock the request timeout runs on; the system clock when omitted.</param>
     /// <returns>The client.</returns>
     private static GoCardlessApiClient CreateClient(
-        HttpMessageHandler handler, GoCardlessMode mode = GoCardlessMode.Sandbox, ILogger? logger = null)
+        HttpMessageHandler handler,
+        GoCardlessMode mode = GoCardlessMode.Sandbox,
+        ILogger? logger = null,
+        TimeProvider? time = null)
     {
         return new GoCardlessApiClient(
-            new HttpClient(handler), mode, GatewayHarness.SandboxToken, logger ?? NullLogger.Instance);
+            new HttpClient(handler),
+            mode,
+            GatewayHarness.SandboxToken,
+            logger ?? NullLogger.Instance,
+            time ?? TimeProvider.System);
     }
 
     /// <summary>Asks a client for the sample billing request.</summary>
@@ -138,8 +148,8 @@ public sealed class GoCardlessApiClientTests
     }
 
     /// <summary>
-    /// The create call wraps the payment request under the plural
-    /// name, sends the key, and sends no language or webhook.
+    /// The create call wraps the payment request under the plural name, sends the key, and sends neither a language nor
+    /// a webhook for the payer.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -170,7 +180,7 @@ public sealed class GoCardlessApiClientTests
     {
         var handler = new FakeHttpMessageHandler();
         var conflict = GoCardlessSamples.Error(
-            "invalid_state", GoCardlessApiException.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId);
+            "invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId);
         handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Conflict, conflict);
         var earlier = GoCardlessSamples.BillingRequest("pending", null);
         handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, earlier);
@@ -188,7 +198,7 @@ public sealed class GoCardlessApiClientTests
     public async Task CreateBillingRequestAsync_ConflictNamingNoResource_Raises()
     {
         var handler = new FakeHttpMessageHandler();
-        var conflict = GoCardlessSamples.Error("invalid_state", GoCardlessApiException.IdempotentCreationConflict);
+        var conflict = GoCardlessSamples.Error("invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict);
         handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Conflict, conflict);
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
@@ -270,8 +280,8 @@ public sealed class GoCardlessApiClientTests
     }
 
     /// <summary>
-    /// A refusal is raised with the kind, the status and the error
-    /// codes, and neither the token nor the message appears.
+    /// A refusal is raised with the kind, the status and the error codes, and neither the token nor the free text of
+    /// the refusal ever appears in the exception.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -304,13 +314,20 @@ public sealed class GoCardlessApiClientTests
     [Theory]
     [InlineData("Invalid_Api_Usage")]
     [InlineData("free text with spaces")]
-    [InlineData("line\\nbreak")]
+    [InlineData("line\nbreak")]
     [InlineData("secret-token_123")]
     [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
     public async Task GetBillingRequestAsync_ErrorCodeOfAnotherShape_IsLeftOutOfTheMessageAndTheLog(string code)
     {
         var handler = new FakeHttpMessageHandler();
-        var body = "{\"error\":{\"type\":\"" + code + "\",\"errors\":[{\"reason\":\"" + code + "\"}]}}";
+        var body = new JsonObject
+        {
+            ["error"] = new JsonObject
+            {
+                ["type"] = code,
+                ["errors"] = new JsonArray(new JsonObject { ["reason"] = code }),
+            },
+        }.ToJsonString();
         handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.BadRequest, body);
         var logger = new RecordingLogger<GoCardlessApiClient>();
 
@@ -379,20 +396,47 @@ public sealed class GoCardlessApiClientTests
         Assert.DoesNotContain("SECRET-CONNECTION-DETAIL", ex.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A call that times out while the caller did not cancel is a timeout failure, with a warning.</summary>
+    /// <summary>
+    /// A call GoCardless leaves unanswered for thirty seconds on the client's clock is raised as a timeout failure,
+    /// with a warning that names the operation.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetBillingRequestAsync_Timeout_RaisesTimeoutAndWarns()
+    public async Task GetBillingRequestAsync_NoAnswerForThirtySeconds_RaisesTimeoutAndWarns()
     {
-        var handler = new FaultingHttpMessageHandler(_ => new TaskCanceledException("the request timed out"));
+        var handler = new FakeHttpMessageHandler();
+        handler.Interrupt(
+            HttpMethod.Get, GoCardlessSamples.BillingRequestPath, ct => Task.Delay(Timeout.InfiniteTimeSpan, ct));
         var logger = new RecordingLogger<GoCardlessApiClient>();
+        var time = new FakeTimeProvider();
+        var pending = GetSampleAsync(CreateClient(handler, logger: logger, time: time));
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
-            () => GetSampleAsync(CreateClient(handler, logger: logger)));
+        time.Advance(TimeSpan.FromSeconds(30));
 
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => pending);
         Assert.Equal(GoCardlessFailureKind.Timeout, ex.Kind);
         var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Contains("timed out", warning.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A call that has waited less than thirty seconds on the client's clock is still waiting.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetBillingRequestAsync_NoAnswerYetBeforeThirtySeconds_KeepsWaiting()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Interrupt(
+            HttpMethod.Get, GoCardlessSamples.BillingRequestPath, ct => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        var time = new FakeTimeProvider();
+        using var cancelled = new CancellationTokenSource();
+        var pending = CreateClient(handler, time: time).GetBillingRequestAsync(
+            GoCardlessSamples.BillingRequestId, cancelled.Token);
+
+        time.Advance(TimeSpan.FromSeconds(29));
+
+        Assert.False(pending.IsCompleted);
+        await cancelled.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
     }
 
     /// <summary>
@@ -420,7 +464,11 @@ public sealed class GoCardlessApiClientTests
     {
         Assert.Throws<ArgumentException>(
             () => new GoCardlessApiClient(
-                new HttpClient(new FakeHttpMessageHandler()), GoCardlessMode.Sandbox, " ", NullLogger.Instance));
+                new HttpClient(new FakeHttpMessageHandler()),
+                GoCardlessMode.Sandbox,
+                " ",
+                NullLogger.Instance,
+                TimeProvider.System));
     }
 
     /// <summary>A mode that is not defined has no host, so a client for it cannot send anything.</summary>

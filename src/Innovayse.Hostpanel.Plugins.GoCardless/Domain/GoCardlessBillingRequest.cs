@@ -1,8 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 
 /// <summary>
-/// A billing request as the plugin understands it, free of any wire
-/// format. Its id is the gateway order id of this plugin.
+/// A billing request as the plugin understands it, free of any wire format. Its id is the gateway order id of this
+/// plugin, which the host stores and asks about later.
 /// </summary>
 /// <param name="Id">The billing request id, beginning with <c>BRQ</c>.</param>
 /// <param name="Status">
@@ -15,8 +15,7 @@ internal sealed record GoCardlessBillingRequest(string? Id, string? Status, stri
 {
     /// <summary>
     /// Tells whether this answer is for the billing request that was asked about. Every use of an answer checks it
-    /// first, so an answer for another billing request is never read, paid or refunded in the name of the one
-    /// asked for.
+    /// first, so an answer for another billing request is never read, paid or refunded as the asked one.
     /// </summary>
     /// <param name="requestedId">The billing request id the host asked about.</param>
     /// <returns><see langword="true"/> when the answer carries exactly that id.</returns>

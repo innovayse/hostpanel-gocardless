@@ -20,8 +20,7 @@ public sealed class GoCardlessRequestIdsTests
     }
 
     /// <summary>
-    /// Changing any part of the request changes the key, so a changed
-    /// request never gets an earlier billing request back.
+    /// Changing any part of the request changes the key, so a changed request never gets an earlier one back.
     /// </summary>
     [Fact]
     public void ForBillingRequest_ChangedPart_ChangesTheKey()
@@ -72,6 +71,15 @@ public sealed class GoCardlessRequestIdsTests
         var shared = new string('a', 64);
 
         Assert.NotEqual(GoCardlessRequestIds.ForRefund(shared + "1"), GoCardlessRequestIds.ForRefund(shared + "2"));
+    }
+
+    /// <summary>The refund key is the lower-case hex SHA-256 digest of the host refund id behind a prefix.</summary>
+    [Fact]
+    public void ForRefund_KnownId_IsTheLowerCaseSha256Digest()
+    {
+        Assert.Equal(
+            "hostpanel-refund-ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            GoCardlessRequestIds.ForRefund("abc"));
     }
 
     /// <summary>A blank refund id is refused, since it would protect nothing.</summary>

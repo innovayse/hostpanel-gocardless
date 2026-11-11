@@ -8,7 +8,7 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Application;
 
 /// <summary>
 /// How the settings of the plugin choose the environment, the token, the currency and what is required, and that the
-/// two environments never mix.
+/// two environments never mix, whatever the other settings say.
 /// </summary>
 public sealed class GoCardlessConfigurationTests
 {
@@ -104,8 +104,8 @@ public sealed class GoCardlessConfigurationTests
     }
 
     /// <summary>
-    /// A live token saved for sandbox mode (or the reverse) is refused
-    /// before any call, and the message does not repeat it.
+    /// A live token saved for sandbox mode (or the reverse) is refused before any call, and the message names the
+    /// setting but never repeats the token.
     /// </summary>
     /// <param name="mode">The active mode.</param>
     /// <param name="setting">The setting that holds the wrong token.</param>

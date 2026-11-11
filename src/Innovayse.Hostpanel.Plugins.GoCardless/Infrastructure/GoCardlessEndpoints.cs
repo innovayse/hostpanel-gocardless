@@ -5,19 +5,22 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 /// <summary>The GoCardless API hosts and endpoints this plugin calls.</summary>
 internal static class GoCardlessEndpoints
 {
+    /// <summary>The separator that starts every path; the collection names come from the members they share.</summary>
+    private const string PathSeparator = "/";
+
     /// <summary>The path of the billing requests collection: create a billing request.</summary>
-    public const string BillingRequests = "/billing_requests";
+    public const string BillingRequests = PathSeparator + GoCardlessMembers.BillingRequests;
 
     /// <summary>
     /// The path of the billing request flows collection: create the hosted page flow of a billing request.
     /// </summary>
-    public const string BillingRequestFlows = "/billing_request_flows";
+    public const string BillingRequestFlows = PathSeparator + GoCardlessMembers.BillingRequestFlows;
 
     /// <summary>The path of the refunds collection: create a refund and list the refunds of a payment.</summary>
-    public const string Refunds = "/refunds";
+    public const string Refunds = PathSeparator + GoCardlessMembers.Refunds;
 
     /// <summary>The path of the payments collection.</summary>
-    private const string Payments = "/payments";
+    private const string Payments = PathSeparator + GoCardlessMembers.Payments;
 
     /// <summary>The API host of the live environment.</summary>
     private const string LiveBaseAddress = "https://api.gocardless.com";

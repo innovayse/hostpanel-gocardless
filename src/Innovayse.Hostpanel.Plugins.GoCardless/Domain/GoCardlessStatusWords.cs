@@ -15,10 +15,10 @@ internal static class GoCardlessStatusWords
     private const char WordSeparator = '_';
 
     /// <summary>
-    /// Reads a status word such as <c>paid_out</c> into the enum member named <c>PaidOut</c>. The word
-    /// must match the spelling exactly: a word with a different case, with spaces around it, with a sign,
-    /// a number, or several words in a list is not understood and answers <paramref name="unknown"/>, so
-    /// a status GoCardless adds later never throws and never counts as success.
+    /// Reads a status word such as <c>paid_out</c> into the enum member named <c>PaidOut</c>. The word must match the
+    /// spelling exactly: a word with a different case, with spaces around it, with a sign, a number, or several words
+    /// in a list is not understood and answers <paramref name="unknown"/>, so a status GoCardless adds later never
+    /// throws and never counts as success.
     /// </summary>
     /// <typeparam name="TEnum">The status enum.</typeparam>
     /// <param name="raw">The status word as GoCardless sent it; may be <see langword="null"/>.</param>

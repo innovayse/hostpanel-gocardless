@@ -3,8 +3,7 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 
 /// <summary>
-/// The shape of GoCardless access tokens: a sandbox token starts with <c>sandbox_</c> and a live token with
-/// <c>live_</c>.
+/// The shape of access tokens: a sandbox token starts with <c>sandbox_</c>, a live token with <c>live_</c>.
 /// </summary>
 internal static class GoCardlessAccessTokens
 {
@@ -29,9 +28,9 @@ internal static class GoCardlessAccessTokens
     }
 
     /// <summary>
-    /// Tells whether a token belongs to a mode. A live token in sandbox mode, or the other
-    /// way round, is a mistake that would send a test through a live account or real money
-    /// through a payment meant as a test, so it is refused before any call.
+    /// Tells whether a token belongs to a mode. A live token in sandbox mode, or the other way round, is a mistake that
+    /// would send a test through a live account or real money through a payment meant as a test, so it is refused
+    /// before any call is made to GoCardless.
     /// </summary>
     /// <param name="mode">The mode.</param>
     /// <param name="token">The access token; never written to a log or a message.</param>

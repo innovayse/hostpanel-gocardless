@@ -1,8 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
 
 /// <summary>
-/// Why a call to GoCardless failed, so a caller and a test can tell the
-/// failures apart without reading a message. Values start at 1.
+/// Why a call to GoCardless failed, so a caller and a test can tell the failures apart without reading a message.
+/// Values start at 1 and a number is never reused for another kind.
 /// </summary>
 internal enum GoCardlessFailureKind
 {

@@ -6,6 +6,7 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
 using Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Application;
 
@@ -40,6 +41,19 @@ public sealed class GoCardlessGetStatusTests
     {
         return harness.Logger.Entries.Any(
             entry => entry.Level == LogLevel.Warning && entry.Message.Contains(text, StringComparison.Ordinal));
+    }
+
+    /// <summary>Builds the interruption of a request that fails the way a given failure of the call does.</summary>
+    /// <param name="kind">The kind of failure: a timeout or a transport failure.</param>
+    /// <returns>The interruption, which throws.</returns>
+    private static Func<CancellationToken, Task> InterruptionOf(GoCardlessFailureKind kind)
+    {
+        if (kind == GoCardlessFailureKind.Timeout)
+        {
+            return _ => Task.FromException(new TaskCanceledException("the request timed out"));
+        }
+
+        return _ => Task.FromException(new HttpRequestException("the connection broke"));
     }
 
     /// <summary>
@@ -300,7 +314,7 @@ public sealed class GoCardlessGetStatusTests
 
     /// <summary>
     /// A payment the billing request names but GoCardless does not know is raised, never declined: only the billing
-    /// request being unknown declines.
+    /// request being unknown declines the payment.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -356,6 +370,47 @@ public sealed class GoCardlessGetStatusTests
         Assert.Null(ex.HttpStatus);
     }
 
+    /// <summary>
+    /// A call that times out or cannot reach GoCardless is raised with its own kind, never read as declined, and the
+    /// other mode is not asked.
+    /// </summary>
+    /// <param name="kind">The name of the kind of failure.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(nameof(GoCardlessFailureKind.Timeout))]
+    [InlineData(nameof(GoCardlessFailureKind.Transport))]
+    public async Task GetStatusAsync_TimeoutOrTransportFailure_RaisesInsteadOfDeclining(string kind)
+    {
+        var expected = Enum.Parse<GoCardlessFailureKind>(kind);
+        var harness = new GatewayHarness();
+        harness.Handler.Interrupt(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, InterruptionOf(expected));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
+
+        Assert.Equal(expected, ex.Kind);
+        Assert.Single(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// A call GoCardless leaves unanswered for thirty seconds on the gateway's clock is raised as a timeout and never
+    /// read as declined, so the host asks again.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_NoAnswerForThirtySeconds_RaisesTimeoutInsteadOfDeclining()
+    {
+        var time = new FakeTimeProvider();
+        var harness = new GatewayHarness(time: time);
+        harness.Handler.Interrupt(
+            HttpMethod.Get, GoCardlessSamples.BillingRequestPath, ct => Task.Delay(Timeout.InfiniteTimeSpan, ct));
+        var pending = StatusAsync(harness);
+
+        time.Advance(TimeSpan.FromSeconds(30));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => pending);
+        Assert.Equal(GoCardlessFailureKind.Timeout, ex.Kind);
+    }
+
     /// <summary>A blank order id is refused before any call.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -405,8 +460,8 @@ public sealed class GoCardlessGetStatusTests
     }
 
     /// <summary>
-    /// When the look under the other mode's token is itself refused (bad token, rate limit,
-    /// outage), that is raised: the question was not answered, so the payment is not declined.
+    /// When the look under the other mode's token is itself refused (bad token, rate limit, outage), that is raised:
+    /// the question was not answered, so the payment is not declined.
     /// </summary>
     /// <param name="status">The HTTP status of the answer under the other token.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -433,6 +488,34 @@ public sealed class GoCardlessGetStatusTests
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
 
         Assert.Equal(status, ex.HttpStatus);
+    }
+
+    /// <summary>
+    /// When the look under the other mode's token times out or cannot reach GoCardless, that is raised: the question
+    /// was not answered, so the payment is not declined.
+    /// </summary>
+    /// <param name="kind">The name of the kind of failure.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(nameof(GoCardlessFailureKind.Timeout))]
+    [InlineData(nameof(GoCardlessFailureKind.Transport))]
+    public async Task GetStatusAsync_OtherModeLookupTimeoutOrTransportFailure_Raises(string kind)
+    {
+        var expected = Enum.Parse<GoCardlessFailureKind>(kind);
+        var harness = new GatewayHarness();
+        harness.Handler.Reply(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            HttpStatusCode.NotFound,
+            GoCardlessSamples.ResourceNotFoundError,
+            GatewayHarness.SandboxToken);
+        harness.Handler.Interrupt(
+            HttpMethod.Get, GoCardlessSamples.BillingRequestPath, InterruptionOf(expected), GatewayHarness.LiveToken);
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
+
+        Assert.Equal(expected, ex.Kind);
+        Assert.Equal(2, harness.Handler.Requests.Count);
     }
 
     /// <summary>A bare 404 under the other mode's token is not an answer to the question, so it is raised.</summary>

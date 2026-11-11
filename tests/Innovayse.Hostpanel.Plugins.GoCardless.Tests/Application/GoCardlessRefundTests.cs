@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
+using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
 using Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
@@ -63,16 +64,10 @@ public sealed class GoCardlessRefundTests
         return harness.Handler.Requests.Any(r => r.Path == GoCardlessSamples.RefundsPath);
     }
 
-    /// <summary>
-    /// A refund of a confirmed or paid out payment goes to the payment with the new refunded total as the confirmation,
-    /// the host id as metadata, and a digest of the host id as the idempotency key, and answers the refund id.
-    /// </summary>
+    /// <summary>Refunds the sample instruction on a settled payment.</summary>
     /// <param name="status">The payment status.</param>
-    /// <returns>A task that completes when the assertions have run.</returns>
-    [Theory]
-    [InlineData("confirmed")]
-    [InlineData("paid_out")]
-    public async Task RefundAsync_SettledPayment_RefundsIt(string status)
+    /// <returns>The harness after the refund, and the reference the gateway answered.</returns>
+    private static async Task<(GatewayHarness Harness, string Reference)> RefundSettledAsync(string status)
     {
         var harness = new GatewayHarness();
         GivenAPayment(harness, status);
@@ -80,14 +75,135 @@ public sealed class GoCardlessRefundTests
 
         var reference = await harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
 
+        return (harness, reference);
+    }
+
+    /// <summary>Refunds the sample instruction as a retry of a refund that GoCardless already made.</summary>
+    /// <param name="alreadyRefundedMinor">What the host recorded before this refund.</param>
+    /// <param name="refundedMinor">What GoCardless reports as refunded.</param>
+    /// <returns>The harness after the retry, and the reference the gateway answered.</returns>
+    private static async Task<(GatewayHarness Harness, string Reference)> RetryAsync(
+        long alreadyRefundedMinor, long refundedMinor)
+    {
+        var harness = new GatewayHarness();
+        GivenAPayment(harness, amountRefunded: refundedMinor.ToString(CultureInfo.InvariantCulture));
+        var list = GoCardlessSamples.RefundList(GoCardlessSamples.RefundObject("paid", HostRefundId));
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, list);
+
+        var reference = await harness.Gateway.RefundAsync(
+            Instruction(alreadyRefundedMinor: alreadyRefundedMinor), CancellationToken.None);
+
+        return (harness, reference);
+    }
+
+    /// <summary>Gets the refund call GoCardless received.</summary>
+    /// <param name="harness">The harness.</param>
+    /// <returns>The one call that created a refund.</returns>
+    private static RecordedRequest SentRefund(GatewayHarness harness)
+    {
+        return harness.Handler.Requests.Single(r => r.Method == HttpMethod.Post);
+    }
+
+    /// <summary>Reads the refund resource out of the body of the refund call GoCardless received.</summary>
+    /// <param name="harness">The harness.</param>
+    /// <returns>The <c>refunds</c> member of the body.</returns>
+    private static JsonElement SentRefundBody(GatewayHarness harness)
+    {
+        return JsonDocument.Parse(SentRefund(harness).Body).RootElement.GetProperty("refunds");
+    }
+
+    /// <summary>A refund of a confirmed or paid out payment answers the reference of the refund.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_AnswersTheRefundReference(string status)
+    {
+        var (_, reference) = await RefundSettledAsync(status);
+
         Assert.Equal(GoCardlessSamples.RefundId, reference);
-        var sent = harness.Handler.Requests.Single(r => r.Method == HttpMethod.Post);
-        var refund = JsonDocument.Parse(sent.Body).RootElement.GetProperty("refunds");
-        Assert.Equal(400, refund.GetProperty("amount").GetInt32());
-        Assert.Equal(400, refund.GetProperty("total_amount_confirmation").GetInt32());
-        Assert.Equal(GoCardlessSamples.PaymentId, refund.GetProperty("links").GetProperty("payment").GetString());
-        Assert.Equal(HostRefundId, refund.GetProperty("metadata").GetProperty("refundId").GetString());
-        Assert.Equal(GoCardlessRequestIds.ForRefund(HostRefundId), sent.Headers["Idempotency-Key"]);
+    }
+
+    /// <summary>A refund of a settled payment sends the amount to refund.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_SendsTheAmount(string status)
+    {
+        var (harness, _) = await RefundSettledAsync(status);
+
+        Assert.Equal(400, SentRefundBody(harness).GetProperty("amount").GetInt32());
+    }
+
+    /// <summary>A refund of a settled payment confirms the refunded total it expects afterwards.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_ConfirmsTheNewTotal(string status)
+    {
+        var (harness, _) = await RefundSettledAsync(status);
+
+        Assert.Equal(400, SentRefundBody(harness).GetProperty("total_amount_confirmation").GetInt32());
+    }
+
+    /// <summary>A refund of a settled payment is linked to that payment.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_LinksTheRefundToThePayment(string status)
+    {
+        var (harness, _) = await RefundSettledAsync(status);
+
+        var links = SentRefundBody(harness).GetProperty("links");
+        Assert.Equal(GoCardlessSamples.PaymentId, links.GetProperty("payment").GetString());
+    }
+
+    /// <summary>A refund of a settled payment keeps the host's refund id in its metadata.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_KeepsTheHostRefundIdInTheMetadata(string status)
+    {
+        var (harness, _) = await RefundSettledAsync(status);
+
+        var metadata = SentRefundBody(harness).GetProperty("metadata");
+        Assert.Equal(HostRefundId, metadata.GetProperty("refundId").GetString());
+    }
+
+    /// <summary>A refund of a settled payment sends the SHA-256 digest of the host's refund id as its key.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_SendsTheDigestOfTheHostRefundIdAsTheKey(string status)
+    {
+        var (harness, _) = await RefundSettledAsync(status);
+
+        Assert.Equal(
+            "hostpanel-refund-24d6456edf86c59d8f70d325540d95fef0e586ff9873ae247c371cc4405bff12",
+            SentRefund(harness).Headers["Idempotency-Key"]);
+    }
+
+    /// <summary>A first refund does not look at the refund list.</summary>
+    /// <param name="status">The payment status.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("confirmed")]
+    [InlineData("paid_out")]
+    public async Task RefundAsync_SettledPayment_DoesNotListRefunds(string status)
+    {
+        var (harness, _) = await RefundSettledAsync(status);
+
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, GoCardlessSamples.RefundsPath));
     }
 
@@ -123,10 +239,7 @@ public sealed class GoCardlessRefundTests
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, GoCardlessSamples.RefundsPath));
     }
 
-    /// <summary>
-    /// A retry sees that the total already covers the refund, finds the refund made under the host id and answers its
-    /// reference without refunding again.
-    /// </summary>
+    /// <summary>A retry whose total already covers the refund answers the reference of the earlier refund.</summary>
     /// <param name="alreadyRefundedMinor">What the host recorded before this refund.</param>
     /// <param name="refundedMinor">What GoCardless reports as refunded.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -136,18 +249,53 @@ public sealed class GoCardlessRefundTests
     public async Task RefundAsync_RetryAfterSuccess_AnswersTheEarlierRefund(
         long alreadyRefundedMinor, long refundedMinor)
     {
-        var harness = new GatewayHarness();
-        GivenAPayment(harness, amountRefunded: refundedMinor.ToString(CultureInfo.InvariantCulture));
-        var list = GoCardlessSamples.RefundList(GoCardlessSamples.RefundObject("paid", HostRefundId));
-        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, list);
-
-        var reference = await harness.Gateway.RefundAsync(
-            Instruction(alreadyRefundedMinor: alreadyRefundedMinor), CancellationToken.None);
+        var (_, reference) = await RetryAsync(alreadyRefundedMinor, refundedMinor);
 
         Assert.Equal(GoCardlessSamples.RefundId, reference);
+    }
+
+    /// <summary>A retry whose total already covers the refund does not refund again.</summary>
+    /// <param name="alreadyRefundedMinor">What the host recorded before this refund.</param>
+    /// <param name="refundedMinor">What GoCardless reports as refunded.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(0L, 400L)]
+    [InlineData(400L, 800L)]
+    public async Task RefundAsync_RetryAfterSuccess_DoesNotRefundAgain(long alreadyRefundedMinor, long refundedMinor)
+    {
+        var (harness, _) = await RetryAsync(alreadyRefundedMinor, refundedMinor);
+
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GoCardlessSamples.RefundsPath));
+    }
+
+    /// <summary>A retry looks for the earlier refund among the refunds of the payment.</summary>
+    /// <param name="alreadyRefundedMinor">What the host recorded before this refund.</param>
+    /// <param name="refundedMinor">What GoCardless reports as refunded.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(0L, 400L)]
+    [InlineData(400L, 800L)]
+    public async Task RefundAsync_RetryAfterSuccess_ListsTheRefundsOfThePayment(
+        long alreadyRefundedMinor, long refundedMinor)
+    {
+        var (harness, _) = await RetryAsync(alreadyRefundedMinor, refundedMinor);
+
         var listed = harness.Handler.Requests.Single(r => r.Path == GoCardlessSamples.RefundsPath);
         Assert.Contains("payment=" + GoCardlessSamples.PaymentId, listed.Query, StringComparison.Ordinal);
+    }
+
+    /// <summary>A retry asks for the largest page of refunds GoCardless gives.</summary>
+    /// <param name="alreadyRefundedMinor">What the host recorded before this refund.</param>
+    /// <param name="refundedMinor">What GoCardless reports as refunded.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(0L, 400L)]
+    [InlineData(400L, 800L)]
+    public async Task RefundAsync_RetryAfterSuccess_AsksForTheLargestPage(long alreadyRefundedMinor, long refundedMinor)
+    {
+        var (harness, _) = await RetryAsync(alreadyRefundedMinor, refundedMinor);
+
+        var listed = harness.Handler.Requests.Single(r => r.Path == GoCardlessSamples.RefundsPath);
         Assert.Contains("limit=500", listed.Query, StringComparison.Ordinal);
     }
 
@@ -170,7 +318,7 @@ public sealed class GoCardlessRefundTests
 
     /// <summary>
     /// A total that already covers the refund but no refund carries the host id is not attributed to this refund: it
-    /// throws and sends nothing.
+    /// throws and sends no new refund.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -221,9 +369,10 @@ public sealed class GoCardlessRefundTests
             GoCardlessSamples.RefundObject("bounced", HostRefundId, "RF0000BOUNCED"));
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, list);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
 
+        Assert.Contains("no refund carries", ex.Message, StringComparison.Ordinal);
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GoCardlessSamples.RefundsPath));
     }
 
@@ -257,10 +406,11 @@ public sealed class GoCardlessRefundTests
         var harness = new GatewayHarness();
         GivenAPayment(harness, amountRefunded: "2147483600");
 
-        await Assert.ThrowsAsync<InvalidOperationException>(
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
             () => harness.Gateway.RefundAsync(
                 Instruction(amountMinor: 200, alreadyRefundedMinor: int.MaxValue), CancellationToken.None));
 
+        Assert.Contains("more than GoCardless can hold", ex.Message, StringComparison.Ordinal);
         Assert.False(TouchedRefunds(harness));
     }
 
@@ -374,10 +524,39 @@ public sealed class GoCardlessRefundTests
         Assert.Equal(GoCardlessSamples.RefundId, reference);
     }
 
+    /// <summary>Runs the sample refund, which must raise a failure of the GoCardless call.</summary>
+    /// <param name="harness">The harness.</param>
+    /// <returns>The failure the refund raised.</returns>
+    private static Task<GoCardlessApiException> RefundRaisingAsync(GatewayHarness harness)
+    {
+        return Assert.ThrowsAsync<GoCardlessApiException>(
+            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+    }
+
     /// <summary>
-    /// A refund GoCardless reports as cancelled, bounced, returned or in an unknown status is raised with its kind and
-    /// a warning that names the payment and the status, never answered as a reference.
+    /// A refund GoCardless reports as cancelled, bounced, returned or in an unknown status is raised with its kind,
+    /// never answered as a reference.
     /// </summary>
+    /// <param name="status">The refund status word.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("cancelled")]
+    [InlineData("bounced")]
+    [InlineData("funds_returned")]
+    [InlineData("something_new")]
+    public async Task RefundAsync_RefundThatDidNotHappen_RaisesRefundNotDone(string status)
+    {
+        var harness = new GatewayHarness();
+        GivenAPayment(harness);
+        GivenTheRefundIsCreated(harness, status);
+
+        var ex = await RefundRaisingAsync(harness);
+
+        Assert.Equal(GoCardlessFailureKind.RefundNotDone, ex.Kind);
+        Assert.Null(ex.Reason);
+    }
+
+    /// <summary>A refund that did not happen is logged as a warning that names the payment and the status.</summary>
     /// <param name="status">The refund status word.</param>
     /// <param name="named">The status as the warning names it.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
@@ -386,26 +565,23 @@ public sealed class GoCardlessRefundTests
     [InlineData("bounced", "Bounced")]
     [InlineData("funds_returned", "FundsReturned")]
     [InlineData("something_new", "Unknown")]
-    public async Task RefundAsync_RefundThatDidNotHappen_RaisesRefundNotDoneAndWarns(string status, string named)
+    public async Task RefundAsync_RefundThatDidNotHappen_WarnsWithThePaymentAndTheStatus(string status, string named)
     {
         var harness = new GatewayHarness();
         GivenAPayment(harness);
         GivenTheRefundIsCreated(harness, status);
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
-            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+        await RefundRaisingAsync(harness);
 
-        Assert.Equal(GoCardlessFailureKind.RefundNotDone, ex.Kind);
-        Assert.Null(ex.Reason);
         var warning = Assert.Single(harness.Logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Contains(GoCardlessSamples.PaymentId, warning.Message, StringComparison.Ordinal);
         Assert.Contains(named, warning.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A refund GoCardless refuses is raised and reveals neither the token nor the free text.</summary>
+    /// <summary>A refund GoCardless refuses is raised with the status, kind and reason of the refusal.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_VendorRefusal_RaisesWithoutLeaking()
+    public async Task RefundAsync_VendorRefusal_RaisesWithTheStatusKindAndReason()
     {
         var harness = new GatewayHarness();
         GivenAPayment(harness);
@@ -413,12 +589,26 @@ public sealed class GoCardlessRefundTests
         harness.Handler.Reply(
             HttpMethod.Post, GoCardlessSamples.RefundsPath, HttpStatusCode.UnprocessableEntity, refusal);
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
-            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+        var ex = await RefundRaisingAsync(harness);
 
         Assert.Equal(HttpStatusCode.UnprocessableEntity, ex.HttpStatus);
         Assert.Equal(GoCardlessFailureKind.VendorError, ex.Kind);
         Assert.Equal("total_amount_confirmation_invalid", ex.Reason);
+    }
+
+    /// <summary>A refund GoCardless refuses reveals neither the token nor the free text of the refusal.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_VendorRefusal_RevealsNeitherTheTokenNorTheFreeText()
+    {
+        var harness = new GatewayHarness();
+        GivenAPayment(harness);
+        var refusal = GoCardlessSamples.Error("validation_failed", "total_amount_confirmation_invalid");
+        harness.Handler.Reply(
+            HttpMethod.Post, GoCardlessSamples.RefundsPath, HttpStatusCode.UnprocessableEntity, refusal);
+
+        var ex = await RefundRaisingAsync(harness);
+
         Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(GoCardlessSamples.Message, ex.ToString(), StringComparison.Ordinal);
     }
@@ -433,7 +623,7 @@ public sealed class GoCardlessRefundTests
         var harness = new GatewayHarness();
         GivenAPayment(harness);
         var conflict = GoCardlessSamples.Error(
-            "invalid_state", GoCardlessApiException.IdempotentCreationConflict, GoCardlessSamples.RefundId);
+            "invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict, GoCardlessSamples.RefundId);
         harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.RefundsPath, HttpStatusCode.Conflict, conflict);
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
