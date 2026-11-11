@@ -2,7 +2,7 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 
 /// <summary>
 /// The status of a GoCardless refund as the Refunds API reports it. Read with
-/// <see cref="GoCardlessStatusWords.Parse{TEnum}"/>. Values start at 1.
+/// <see cref="GoCardlessStatusWords.Parse(string, GoCardlessRefundStatus)"/>. Values start at 1.
 /// </summary>
 internal enum GoCardlessRefundStatus
 {

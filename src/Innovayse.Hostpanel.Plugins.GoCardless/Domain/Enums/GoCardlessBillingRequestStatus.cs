@@ -2,7 +2,8 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 
 /// <summary>
 /// The status of a GoCardless billing request, the object the hosted page works on and that creates the payment once
-/// the payer has finished. Read with <see cref="GoCardlessStatusWords.Parse{TEnum}"/>. Values start at 1.
+/// the payer has finished. Read with
+/// <see cref="GoCardlessStatusWords.Parse(string, GoCardlessBillingRequestStatus)"/>. Values start at 1.
 /// </summary>
 internal enum GoCardlessBillingRequestStatus
 {
