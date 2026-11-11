@@ -13,14 +13,18 @@ internal static class GoCardlessRequestIds
     /// <summary>The prefix of the key of a refund call.</summary>
     private const string RefundPrefix = "refund";
 
-    /// <summary>The separator between the fields that are hashed; none of them can contain a line break, so two different sets never hash alike.</summary>
+    /// <summary>
+    /// The separator between the fields that are hashed; none of them can contain a line break, so two different sets
+    /// never hash alike.
+    /// </summary>
     private const char FieldSeparator = '\n';
 
     /// <summary>
-    /// Builds the key for creating a billing request. It is a digest of everything that defines the payment, so the same
-    /// request repeated after a timeout meets the first billing request, while a request with a changed amount, currency,
-    /// return address or fallback choice is a new key and never gets the earlier billing request back. The full digest is
-    /// used and nothing is cut off, so two long order numbers that differ only at the end cannot collide.
+    /// Builds the key for creating a billing request. It is a digest of everything that defines the payment, so the
+    /// same request repeated after a timeout meets the first billing request, while a request with a changed amount,
+    /// currency, return address or fallback choice is a new key and never gets the earlier billing request back. The
+    /// full digest is used and nothing is cut off, so two long order numbers that differ only at the end
+    /// cannot collide.
     /// </summary>
     /// <param name="orderNumber">The host's order number.</param>
     /// <param name="amountMinor">The amount in minor units.</param>
@@ -28,7 +32,8 @@ internal static class GoCardlessRequestIds
     /// <param name="returnUrl">The address the payer is returned to.</param>
     /// <param name="bankDebitFallback">Whether the payer may fall back to a bank debit.</param>
     /// <returns>The key.</returns>
-    public static string ForBillingRequest(string orderNumber, long amountMinor, string currencyAlpha, string returnUrl, bool bankDebitFallback)
+    public static string ForBillingRequest(
+        string orderNumber, long amountMinor, string currencyAlpha, string returnUrl, bool bankDebitFallback)
     {
         var text = string.Join(
             FieldSeparator,
@@ -41,9 +46,9 @@ internal static class GoCardlessRequestIds
     }
 
     /// <summary>
-    /// Builds the key for a refund from the host's stable refund id. The host reuses the id on every retry of one refund
-    /// and gives another refund another id, so a retry meets the first refund instead of making a second one. The id is
-    /// digested whole, never cut, so two ids that share a beginning stay two operations.
+    /// Builds the key for a refund from the host's stable refund id. The host reuses the id on every retry of one
+    /// refund and gives another refund another id, so a retry meets the first refund instead of making a second one.
+    /// The id is digested whole, never cut, so two ids that share a beginning stay two operations.
     /// </summary>
     /// <param name="refundId">The host's refund id, opaque ASCII of at most 64 characters.</param>
     /// <returns>The key.</returns>

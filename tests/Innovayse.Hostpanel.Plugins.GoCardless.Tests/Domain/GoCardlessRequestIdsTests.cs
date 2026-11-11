@@ -7,32 +7,48 @@ public sealed class GoCardlessRequestIdsTests
 {
     /// <summary>The same payment request gives the same key.</summary>
     [Fact]
-    public void ForBillingRequest_IsStableForTheSameRequest()
+    public void ForBillingRequest_SameRequest_IsStable()
     {
-        var first = GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/back", true);
-        var second = GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/back", true);
+        var first = GoCardlessRequestIds.ForBillingRequest(
+            "INV-1", 1050, "EUR", "https://shop.example.test/back", true);
+        var second = GoCardlessRequestIds.ForBillingRequest(
+            "INV-1", 1050, "EUR", "https://shop.example.test/back", true);
 
         Assert.Equal(first, second);
         Assert.StartsWith("hostpanel-billing-request-", first, StringComparison.Ordinal);
         Assert.Equal("hostpanel-billing-request-".Length + 64, first.Length);
     }
 
-    /// <summary>Changing any part of the request changes the key, so a changed request never gets an earlier billing request back.</summary>
+    /// <summary>
+    /// Changing any part of the request changes the key, so a changed
+    /// request never gets an earlier billing request back.
+    /// </summary>
     [Fact]
-    public void ForBillingRequest_ChangesWithEveryPartOfTheRequest()
+    public void ForBillingRequest_ChangedPart_ChangesTheKey()
     {
-        var baseKey = GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/back", true);
+        var baseKey = GoCardlessRequestIds.ForBillingRequest(
+            "INV-1", 1050, "EUR", "https://shop.example.test/back", true);
 
-        Assert.NotEqual(baseKey, GoCardlessRequestIds.ForBillingRequest("INV-2", 1050, "EUR", "https://shop.example.test/back", true));
-        Assert.NotEqual(baseKey, GoCardlessRequestIds.ForBillingRequest("INV-1", 1051, "EUR", "https://shop.example.test/back", true));
-        Assert.NotEqual(baseKey, GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "GBP", "https://shop.example.test/back", true));
-        Assert.NotEqual(baseKey, GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/other", true));
-        Assert.NotEqual(baseKey, GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/back", false));
+        Assert.NotEqual(
+            baseKey,
+            GoCardlessRequestIds.ForBillingRequest("INV-2", 1050, "EUR", "https://shop.example.test/back", true));
+        Assert.NotEqual(
+            baseKey,
+            GoCardlessRequestIds.ForBillingRequest("INV-1", 1051, "EUR", "https://shop.example.test/back", true));
+        Assert.NotEqual(
+            baseKey,
+            GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "GBP", "https://shop.example.test/back", true));
+        Assert.NotEqual(
+            baseKey,
+            GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/other", true));
+        Assert.NotEqual(
+            baseKey,
+            GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/back", false));
     }
 
     /// <summary>Two fields that would read alike when joined without a separator still give different keys.</summary>
     [Fact]
-    public void ForBillingRequest_KeepsFieldBoundaries()
+    public void ForBillingRequest_AdjacentFields_KeepTheirBoundaries()
     {
         var first = GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://a.example.test", true);
         var second = GoCardlessRequestIds.ForBillingRequest("INV-1" + "1050", 0, "EUR", "https://a.example.test", true);
@@ -42,7 +58,7 @@ public sealed class GoCardlessRequestIdsTests
 
     /// <summary>The same host refund id gives the same key, and another id gives another key.</summary>
     [Fact]
-    public void ForRefund_FollowsTheHostRefundId()
+    public void ForRefund_HostRefundId_FollowsIt()
     {
         Assert.Equal(GoCardlessRequestIds.ForRefund("abc"), GoCardlessRequestIds.ForRefund("abc"));
         Assert.NotEqual(GoCardlessRequestIds.ForRefund("abc"), GoCardlessRequestIds.ForRefund("abd"));
@@ -51,7 +67,7 @@ public sealed class GoCardlessRequestIdsTests
 
     /// <summary>Two long ids that differ only at the end stay two keys: the id is digested whole, never cut.</summary>
     [Fact]
-    public void ForRefund_DoesNotCutALongId()
+    public void ForRefund_LongIdsSharingABeginning_AreNotCut()
     {
         var shared = new string('a', 64);
 
@@ -63,7 +79,7 @@ public sealed class GoCardlessRequestIdsTests
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
-    public void ForRefund_RefusesABlankId(string refundId)
+    public void ForRefund_BlankId_Refuses(string refundId)
     {
         Assert.Throws<ArgumentException>(() => GoCardlessRequestIds.ForRefund(refundId));
     }

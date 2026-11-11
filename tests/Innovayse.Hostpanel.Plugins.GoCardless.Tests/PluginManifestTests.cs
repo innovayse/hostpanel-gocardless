@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Xml.Linq;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Manifest;
@@ -13,7 +14,9 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests;
 /// <summary>The shipped <c>plugin.json</c>: it must read as the SDK's manifest and agree with the code.</summary>
 public sealed class PluginManifestTests
 {
-    /// <summary>Reads the manifest the way the SDK types describe it: camelCase names, enum names in any case.</summary>
+    /// <summary>
+    /// Reads the manifest the way the SDK types describe it: camelCase names, enum names in any case.
+    /// </summary>
     private static readonly JsonSerializerOptions Options = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
@@ -24,12 +27,15 @@ public sealed class PluginManifestTests
     private static PluginManifest Load()
     {
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "plugin.json"));
-        return JsonSerializer.Deserialize<PluginManifest>(text, Options) ?? throw new InvalidOperationException("plugin.json did not read as a manifest.");
+        return JsonSerializer.Deserialize<PluginManifest>(text, Options) ?? throw new InvalidOperationException(
+            "plugin.json did not read as a manifest.");
     }
 
-    /// <summary>The manifest declares version 2, a payment plugin, and the id the code reads its settings under.</summary>
+    /// <summary>
+    /// The manifest declares version 2, a payment plugin, and the id the code reads its settings under.
+    /// </summary>
     [Fact]
-    public void Manifest_DeclaresAV2PaymentPlugin()
+    public void Manifest_Declaration_IsAV2PaymentPlugin()
     {
         var manifest = Load();
 
@@ -42,11 +48,12 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest declares no routes, no capabilities and no external origins, and the gateway implements no endpoint
-    /// interface: the SDK gives a callback no way to settle a payment, so settlement is the host's polling of the status.
+    /// The manifest declares no routes, no capabilities and no external origins, and the
+    /// gateway implements no endpoint interface: the SDK gives a callback no way to
+    /// settle a payment, so settlement is the host's polling of the status.
     /// </summary>
     [Fact]
-    public void Manifest_DeclaresNoRoutesCapabilitiesOrExternalOrigins()
+    public void Manifest_Routes_AreNoneAndSoAreCapabilitiesAndExternalOrigins()
     {
         var manifest = Load();
 
@@ -60,9 +67,10 @@ public sealed class PluginManifestTests
 
     /// <summary>The plugin compiles against the SDK major the host requires.</summary>
     [Fact]
-    public void Plugin_IsBuiltAgainstSdkThree()
+    public void Plugin_Assembly_ReferencesSdkThree()
     {
-        var sdk = typeof(GoCardlessPaymentGateway).Assembly.GetReferencedAssemblies().Single(name => name.Name == "Hostpanel.Sdk");
+        var sdk = typeof(GoCardlessPaymentGateway).Assembly.GetReferencedAssemblies().Single(
+            name => name.Name == "Hostpanel.Sdk");
 
         Assert.NotNull(sdk.Version);
         Assert.Equal(3, sdk.Version.Major);
@@ -70,7 +78,7 @@ public sealed class PluginManifestTests
 
     /// <summary>The entry point names the gateway class, and that class implements the payment contract.</summary>
     [Fact]
-    public void Manifest_EntryPointIsThePaymentGateway()
+    public void Manifest_EntryPoint_IsThePaymentGateway()
     {
         var manifest = Load();
 
@@ -82,17 +90,22 @@ public sealed class PluginManifestTests
 
     /// <summary>The manifest version equals the assembly version, so a release cannot ship a stale manifest.</summary>
     [Fact]
-    public void Manifest_VersionMatchesTheAssembly()
+    public void Manifest_Version_MatchesTheAssembly()
     {
         var assemblyVersion = typeof(GoCardlessPaymentGateway).Assembly.GetName().Version;
 
         Assert.NotNull(assemblyVersion);
-        Assert.Equal(Version.Parse(Load().Version), new Version(assemblyVersion.Major, assemblyVersion.Minor, assemblyVersion.Build));
+        Assert.Equal(
+            Version.Parse(Load().Version),
+            new Version(assemblyVersion.Major, assemblyVersion.Minor, assemblyVersion.Build));
     }
 
-    /// <summary>The settings are typed: both tokens are secrets, the mode and the currency are selects and the fallback is a boolean that defaults to on.</summary>
+    /// <summary>
+    /// The settings are typed: both tokens are secrets, the mode and the currency
+    /// are selects and the fallback is a boolean that defaults to on.
+    /// </summary>
     [Fact]
-    public void Manifest_DeclaresTypedSettings()
+    public void Manifest_Settings_AreTyped()
     {
         var settings = Load().GetSettings().ToDictionary(s => s.Key);
 
@@ -116,7 +129,7 @@ public sealed class PluginManifestTests
 
     /// <summary>Every setting key the code reads is declared, and nothing is declared that the code ignores.</summary>
     [Fact]
-    public void Manifest_DeclaresExactlyTheKeysTheCodeReads()
+    public void Manifest_SettingKeys_AreExactlyTheOnesTheCodeReads()
     {
         var declared = Load().GetSettings().Select(s => s.Key).OrderBy(k => k, StringComparer.Ordinal).ToArray();
         var read = new[]
@@ -131,9 +144,12 @@ public sealed class PluginManifestTests
         Assert.Equal(read, declared);
     }
 
-    /// <summary>Every currency the select offers is one the code can charge in, none is offered twice, and the default is one of them.</summary>
+    /// <summary>
+    /// Every currency the select offers is one the code can charge in,
+    /// none is offered twice, and the default is one of them.
+    /// </summary>
     [Fact]
-    public void Manifest_OffersOnlyCurrenciesTheCodeCanCharge()
+    public void Manifest_Currencies_AreOnesTheCodeCanCharge()
     {
         var currency = Load().GetSettings().Single(s => s.Key == GoCardlessConfigKeys.Currency);
         var offered = currency.Options.Select(o => o.Value).ToList();
@@ -145,7 +161,7 @@ public sealed class PluginManifestTests
 
     /// <summary>The select defaults are real options.</summary>
     [Fact]
-    public void Manifest_SelectDefaultsAreOptions()
+    public void Manifest_SelectDefaults_AreOptions()
     {
         foreach (var setting in Load().GetSettings().Where(s => s.Type == PluginSettingType.Select))
         {
@@ -155,7 +171,7 @@ public sealed class PluginManifestTests
 
     /// <summary>English, Russian and Armenian define the same keys, none of them empty.</summary>
     [Fact]
-    public void Manifest_DefinesTheSameTextKeysInEveryLanguage()
+    public void Manifest_Locales_DefineTheSameKeys()
     {
         var locales = Load().Locales;
 
@@ -165,13 +181,15 @@ public sealed class PluginManifestTests
             Assert.Equal(
                 locales["en"].Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray(),
                 texts.Keys.OrderBy(k => k, StringComparer.Ordinal).ToArray());
-            Assert.All(texts.Values, text => Assert.False(string.IsNullOrWhiteSpace(text), $"A text of locale {name} is empty."));
+            Assert.All(
+                texts.Values,
+                text => Assert.False(string.IsNullOrWhiteSpace(text), $"A text of locale {name} is empty."));
         }
     }
 
     /// <summary>Every label and description of a setting is a text key that exists in the English locale.</summary>
     [Fact]
-    public void Manifest_SettingTextsAreKeysOfTheEnglishLocale()
+    public void Manifest_SettingTexts_AreKeysOfTheEnglishLocale()
     {
         var manifest = Load();
 
@@ -188,9 +206,10 @@ public sealed class PluginManifestTests
     /// and is a plain SVG: an <c>svg</c> root, no script, no event handler and no reference outside the document.
     /// </summary>
     [Fact]
-    public void Manifest_IconIsAPlainSvgInsideThePackage()
+    public void Manifest_Icon_IsAPlainSvgInsideThePackage()
     {
-        using var manifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "plugin.json")));
+        using var manifest = JsonDocument.Parse(
+            File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "plugin.json")));
         var icon = manifest.RootElement.GetProperty("icon").GetString() ?? string.Empty;
 
         Assert.Equal("assets/icon.svg", icon);
@@ -200,26 +219,33 @@ public sealed class PluginManifestTests
         Assert.True(File.Exists(path), "The icon named by plugin.json must ship beside the manifest.");
 
         // XDocument.Load refuses a DTD by default, so an entity cannot pull in anything external.
-        var root = System.Xml.Linq.XDocument.Load(path).Root;
+        var root = XDocument.Load(path).Root;
         Assert.NotNull(root);
         Assert.Equal("svg", root.Name.LocalName);
         Assert.Equal("http://www.w3.org/2000/svg", root.Name.NamespaceName);
 
-        var forbidden = new[] { "script", "foreignObject", "iframe", "object", "embed", "image", "a", "animate", "set" };
+        var forbidden = new[]
+        {
+            "script", "foreignObject", "iframe", "object", "embed", "image", "a", "animate", "set",
+        };
         foreach (var element in root.DescendantsAndSelf())
         {
             Assert.DoesNotContain(element.Name.LocalName, forbidden);
 
             foreach (var attribute in element.Attributes())
             {
-                Assert.False(attribute.Name.LocalName.StartsWith("on", StringComparison.OrdinalIgnoreCase), $"Event handler {attribute.Name.LocalName} is not allowed.");
+                Assert.False(
+                    attribute.Name.LocalName.StartsWith("on", StringComparison.OrdinalIgnoreCase),
+                    $"Event handler {attribute.Name.LocalName} is not allowed.");
 
                 if (attribute.Name.LocalName.Equals("href", StringComparison.OrdinalIgnoreCase))
                 {
                     Assert.StartsWith("#", attribute.Value);
                 }
 
-                if (attribute.Name.LocalName != "xmlns" && attribute.Name.NamespaceName != "http://www.w3.org/2000/xmlns/")
+                var isNamespaceDeclaration = attribute.Name.LocalName == "xmlns"
+                    || attribute.Name.NamespaceName == "http://www.w3.org/2000/xmlns/";
+                if (!isNamespaceDeclaration)
                 {
                     Assert.DoesNotContain("javascript:", attribute.Value, StringComparison.OrdinalIgnoreCase);
                     Assert.DoesNotContain("http:", attribute.Value, StringComparison.OrdinalIgnoreCase);

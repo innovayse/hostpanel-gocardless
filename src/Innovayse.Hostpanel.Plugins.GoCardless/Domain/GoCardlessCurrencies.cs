@@ -6,7 +6,10 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 /// </summary>
 internal static class GoCardlessCurrencies
 {
-    /// <summary>The currencies a billing request payment supports: pounds for payers in the UK and euros for payers in the supported euro area countries.</summary>
+    /// <summary>
+    /// The currencies a billing request payment supports: pounds for payers in the UK and euros for payers in the
+    /// supported euro area countries.
+    /// </summary>
     private static readonly GoCardlessCurrency[] Supported =
     [
         new("EUR", "978"),

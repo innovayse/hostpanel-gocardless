@@ -1,6 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 
-/// <summary>The names of the operations this plugin performs at GoCardless, as they appear in a failure message.</summary>
+/// <summary>
+/// The names of the operations this plugin performs at GoCardless, as they appear in a failure message.
+/// </summary>
 internal static class GoCardlessOperations
 {
     /// <summary>Creating a billing request.</summary>

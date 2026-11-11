@@ -5,42 +5,62 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
+using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
 using Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Infrastructure;
 
-/// <summary>The low-level client: authentication, the hosts, the bodies it sends, parsing of answers and what failures reveal.</summary>
+/// <summary>
+/// The low-level client: authentication, the hosts, the bodies it sends, parsing of answers, what failures reveal, and
+/// how a timeout, a broken connection and a cancellation by the caller are told apart.
+/// </summary>
 public sealed class GoCardlessApiClientTests
 {
     /// <summary>The currency every create call of these tests uses.</summary>
     private static readonly GoCardlessCurrency Euro = new("EUR", "978");
 
     /// <summary>A payment instruction the host would send.</summary>
-    private static readonly PaymentInstruction Instruction = new("INV-1", 1050, "https://shop.example.test/back", "Invoice 1", "nl");
+    private static readonly PaymentInstruction Instruction =
+        new("INV-1", 1050, "https://shop.example.test/back", "Invoice 1", "nl");
 
     /// <summary>Builds a client against a fake GoCardless.</summary>
-    /// <param name="handler">The fake GoCardless.</param>
+    /// <param name="handler">The handler that stands in for GoCardless.</param>
     /// <param name="mode">The environment of the client.</param>
+    /// <param name="logger">The logger the client writes to; a silent one when omitted.</param>
     /// <returns>The client.</returns>
-    private static GoCardlessApiClient CreateClient(FakeHttpMessageHandler handler, GoCardlessMode mode = GoCardlessMode.Sandbox)
+    private static GoCardlessApiClient CreateClient(
+        HttpMessageHandler handler, GoCardlessMode mode = GoCardlessMode.Sandbox, ILogger? logger = null)
     {
-        return new GoCardlessApiClient(new HttpClient(handler), mode, GatewayHarness.SandboxToken, NullLogger.Instance);
+        return new GoCardlessApiClient(
+            new HttpClient(handler), mode, GatewayHarness.SandboxToken, logger ?? NullLogger.Instance);
     }
 
-    /// <summary>Every call carries the token as a bearer token, the API version and asks for JSON, and goes to the host of the environment.</summary>
+    /// <summary>Asks a client for the sample billing request.</summary>
+    /// <param name="client">The client.</param>
+    /// <returns>The billing request.</returns>
+    private static Task<GoCardlessBillingRequest> GetSampleAsync(GoCardlessApiClient client)
+    {
+        return client.GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Every call carries the token as a bearer token, the API version, and goes to the host of the environment.
+    /// </summary>
     /// <param name="live">Whether the client is for the live environment; otherwise it is for the sandbox.</param>
     /// <param name="host">The host the call must reach.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
     [InlineData(false, "api-sandbox.gocardless.com")]
     [InlineData(true, "api.gocardless.com")]
-    public async Task GetBillingRequestAsync_AuthenticatesAndNamesTheApiVersion(bool live, string host)
+    public async Task GetBillingRequestAsync_Environment_AuthenticatesAndNamesTheApiVersion(bool live, string host)
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, GoCardlessSamples.BillingRequest("pending", null));
+        var answer = GoCardlessSamples.BillingRequest("pending", null);
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, answer);
 
-        await CreateClient(handler, live ? GoCardlessMode.Live : GoCardlessMode.Sandbox).GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None);
+        await GetSampleAsync(CreateClient(handler, live ? GoCardlessMode.Live : GoCardlessMode.Sandbox));
 
         var request = Assert.Single(handler.Requests);
         Assert.Equal(host, request.Host);
@@ -50,28 +70,34 @@ public sealed class GoCardlessApiClientTests
         Assert.False(request.Headers.ContainsKey("Idempotency-Key"));
     }
 
-    /// <summary>A billing request answer is read into the plugin's own billing request, with the payment it created.</summary>
+    /// <summary>
+    /// A billing request answer is read into the plugin's own billing request, with the payment it created.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetBillingRequestAsync_ReadsTheBillingRequest()
+    public async Task GetBillingRequestAsync_Fulfilled_ReadsTheBillingRequest()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, GoCardlessSamples.BillingRequest("fulfilled"));
+        var answer = GoCardlessSamples.BillingRequest("fulfilled");
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, answer);
 
-        var billingRequest = await CreateClient(handler).GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None);
+        var billingRequest = await GetSampleAsync(CreateClient(handler));
 
         Assert.Equal(GoCardlessSamples.BillingRequestId, billingRequest.Id);
         Assert.Equal("fulfilled", billingRequest.Status);
         Assert.Equal(GoCardlessSamples.PaymentId, billingRequest.PaymentId);
     }
 
-    /// <summary>A payment answer is read into the plugin's own payment, with the amounts as numbers of minor units.</summary>
+    /// <summary>
+    /// A payment answer is read into the plugin's own payment, with the amounts as numbers of minor units.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetPaymentAsync_ReadsThePayment()
+    public async Task GetPaymentAsync_Confirmed_ReadsThePayment()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, GoCardlessSamples.Payment("confirmed", "1050", "EUR", "300"));
+        var answer = GoCardlessSamples.Payment("confirmed", "1050", "EUR", "300");
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, answer);
 
         var payment = await CreateClient(handler).GetPaymentAsync(GoCardlessSamples.PaymentId, CancellationToken.None);
 
@@ -85,20 +111,23 @@ public sealed class GoCardlessApiClientTests
     /// <summary>A payment amount that is not a whole number is an unreadable answer, never rounded.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetPaymentAsync_RaisesOnAnAmountThatIsNotAWholeNumber()
+    public async Task GetPaymentAsync_AmountNotAWholeNumber_RaisesUnreadableBody()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, GoCardlessSamples.Payment("confirmed", "10.5"));
+        var answer = GoCardlessSamples.Payment("confirmed", "10.5");
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, answer);
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => CreateClient(handler).GetPaymentAsync(GoCardlessSamples.PaymentId, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => CreateClient(handler).GetPaymentAsync(GoCardlessSamples.PaymentId, CancellationToken.None));
 
+        Assert.Equal(GoCardlessFailureKind.UnreadableBody, ex.Kind);
         Assert.Null(ex.HttpStatus);
     }
 
-    /// <summary>An id is escaped, so it can never change the path or the query of the call.</summary>
+    /// <summary>An id is escaped, so it can never change the path of the call.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetPaymentAsync_EscapesThePaymentId()
+    public async Task GetPaymentAsync_IdWithASlash_EscapesIt()
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(HttpMethod.Get, "/payments/PM_a%2Fb", HttpStatusCode.OK, GoCardlessSamples.Payment("confirmed"));
@@ -108,15 +137,20 @@ public sealed class GoCardlessApiClientTests
         Assert.Equal("/payments/PM_a%2Fb", Assert.Single(handler.Requests).Path);
     }
 
-    /// <summary>The create call wraps the payment request under the plural name, sends the idempotency key, and sends no language or webhook.</summary>
+    /// <summary>
+    /// The create call wraps the payment request under the plural
+    /// name, sends the key, and sends no language or webhook.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreateBillingRequestAsync_SendsThePaymentRequestAndTheIdempotencyKey()
+    public async Task CreateBillingRequestAsync_ValidInstruction_SendsTheRequestAndTheKey()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Created, GoCardlessSamples.BillingRequest("pending", null));
+        var answer = GoCardlessSamples.BillingRequest("pending", null);
+        handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Created, answer);
 
-        var billingRequest = await CreateClient(handler).CreateBillingRequestAsync(Instruction, Euro, false, "key-1", CancellationToken.None);
+        var billingRequest = await CreateClient(handler).CreateBillingRequestAsync(
+            Instruction, Euro, false, "key-1", CancellationToken.None);
 
         var request = Assert.Single(handler.Requests);
         Assert.Equal("key-1", request.Headers["Idempotency-Key"]);
@@ -132,17 +166,17 @@ public sealed class GoCardlessApiClientTests
     /// <summary>A create call that meets its own earlier billing request fetches that billing request.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreateBillingRequestAsync_FetchesTheBillingRequestOfAnIdempotencyConflict()
+    public async Task CreateBillingRequestAsync_IdempotencyConflict_FetchesTheEarlierBillingRequest()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(
-            HttpMethod.Post,
-            GoCardlessSamples.BillingRequestsPath,
-            HttpStatusCode.Conflict,
-            GoCardlessSamples.Error("invalid_state", GoCardlessApiException.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId));
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, GoCardlessSamples.BillingRequest("pending", null));
+        var conflict = GoCardlessSamples.Error(
+            "invalid_state", GoCardlessApiException.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId);
+        handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Conflict, conflict);
+        var earlier = GoCardlessSamples.BillingRequest("pending", null);
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, earlier);
 
-        var billingRequest = await CreateClient(handler).CreateBillingRequestAsync(Instruction, Euro, true, "key-1", CancellationToken.None);
+        var billingRequest = await CreateClient(handler).CreateBillingRequestAsync(
+            Instruction, Euro, true, "key-1", CancellationToken.None);
 
         Assert.Equal(GoCardlessSamples.BillingRequestId, billingRequest.Id);
         Assert.Equal(1, handler.Count(HttpMethod.Get, GoCardlessSamples.BillingRequestPath));
@@ -151,49 +185,53 @@ public sealed class GoCardlessApiClientTests
     /// <summary>An idempotency conflict that names no resource is raised, since there is nothing to fetch.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreateBillingRequestAsync_RaisesAnIdempotencyConflictThatNamesNoResource()
+    public async Task CreateBillingRequestAsync_ConflictNamingNoResource_Raises()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(
-            HttpMethod.Post,
-            GoCardlessSamples.BillingRequestsPath,
-            HttpStatusCode.Conflict,
-            GoCardlessSamples.Error("invalid_state", GoCardlessApiException.IdempotentCreationConflict));
+        var conflict = GoCardlessSamples.Error("invalid_state", GoCardlessApiException.IdempotentCreationConflict);
+        handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Conflict, conflict);
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => CreateClient(handler).CreateBillingRequestAsync(Instruction, Euro, true, "key-1", CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => CreateClient(handler).CreateBillingRequestAsync(
+                Instruction, Euro, true, "key-1", CancellationToken.None));
 
         Assert.Null(ex.IdempotentConflictResourceId);
     }
 
-    /// <summary>The flow call names the billing request, sends the payer back to the return address and carries no idempotency key, since the API does not take one there.</summary>
+    /// <summary>
+    /// The flow call names the billing request, sends the payer back to the return address, and takes no key.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task CreateFlowAsync_SendsTheBillingRequestAndReadsTheHostedPage()
+    public async Task CreateFlowAsync_ValidRequest_SendsTheBillingRequestAndReadsTheHostedPage()
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(HttpMethod.Post, GoCardlessSamples.FlowsPath, HttpStatusCode.Created, GoCardlessSamples.Flow());
 
-        var hostedPage = await CreateClient(handler).CreateFlowAsync(GoCardlessSamples.BillingRequestId, "https://shop.example.test/back", CancellationToken.None);
+        var hostedPage = await CreateClient(handler).CreateFlowAsync(
+            GoCardlessSamples.BillingRequestId, "https://shop.example.test/back", CancellationToken.None);
 
         var request = Assert.Single(handler.Requests);
         Assert.False(request.Headers.ContainsKey("Idempotency-Key"));
         Assert.Equal(GoCardlessSamples.SandboxHostedPage, hostedPage);
         var body = JsonDocument.Parse(request.Body).RootElement.GetProperty("billing_request_flows");
         Assert.Equal("https://shop.example.test/back", body.GetProperty("redirect_uri").GetString());
-        Assert.Equal(GoCardlessSamples.BillingRequestId, body.GetProperty("links").GetProperty("billing_request").GetString());
+        Assert.Equal(
+            GoCardlessSamples.BillingRequestId, body.GetProperty("links").GetProperty("billing_request").GetString());
     }
 
-    /// <summary>The refund list is read with the host ids of its metadata; a refund without the member has no host refund id.</summary>
+    /// <summary>
+    /// The refund list is read with the host ids of its metadata; a refund without the member has none.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task ListRefundsAsync_ReadsTheRefundsAndTheirHostIds()
+    public async Task ListRefundsAsync_RefundsWithMetadata_ReadsTheHostIds()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(
-            HttpMethod.Get,
-            GoCardlessSamples.RefundsPath,
-            HttpStatusCode.OK,
-            GoCardlessSamples.RefundList(GoCardlessSamples.RefundObject("paid", "host-1"), GoCardlessSamples.RefundObject("paid", null, "RF0000OTHER")));
+        var list = GoCardlessSamples.RefundList(
+            GoCardlessSamples.RefundObject("paid", "host-1"), GoCardlessSamples.RefundObject(
+                "paid", null, "RF0000OTHER"));
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, list);
 
         var page = await CreateClient(handler).ListRefundsAsync(GoCardlessSamples.PaymentId, CancellationToken.None);
 
@@ -206,7 +244,7 @@ public sealed class GoCardlessApiClientTests
     /// <summary>An answer without refunds is an empty list.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task ListRefundsAsync_ReturnsEmptyWhenThereAreNone()
+    public async Task ListRefundsAsync_NoRefunds_ReturnsAnEmptyList()
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, GoCardlessSamples.RefundList());
@@ -220,77 +258,180 @@ public sealed class GoCardlessApiClientTests
     /// <summary>A refund list with a cursor for a next page says there are more refunds than the page holds.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task ListRefundsAsync_ReportsThatMoreRefundsExist()
+    public async Task ListRefundsAsync_NextCursor_ReportsThatMoreRefundsExist()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, GoCardlessSamples.RefundListWithNextPage(GoCardlessSamples.RefundObject("paid")));
+        var list = GoCardlessSamples.RefundListWithNextPage(GoCardlessSamples.RefundObject("paid"));
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundsPath, HttpStatusCode.OK, list);
 
         var page = await CreateClient(handler).ListRefundsAsync(GoCardlessSamples.PaymentId, CancellationToken.None);
 
         Assert.True(page.HasMore);
     }
 
-    /// <summary>A refusal is raised with the status and the error codes, and neither the token nor the free-text message appears in it.</summary>
+    /// <summary>
+    /// A refusal is raised with the kind, the status and the error
+    /// codes, and neither the token nor the message appears.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetBillingRequestAsync_ReportsARefusalWithoutTheTokenOrTheMessage()
+    public async Task GetBillingRequestAsync_Refusal_ReportsWithoutTheTokenOrTheMessage()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.Unauthorized, GoCardlessSamples.Error("invalid_api_usage", "access_token_not_found"));
+        var refusal = GoCardlessSamples.Error("invalid_api_usage", "access_token_not_found");
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.Unauthorized, refusal);
+        var logger = new RecordingLogger<GoCardlessApiClient>();
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => CreateClient(handler).GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => GetSampleAsync(CreateClient(handler, logger: logger)));
 
+        Assert.Equal(GoCardlessFailureKind.VendorError, ex.Kind);
         Assert.Equal(HttpStatusCode.Unauthorized, ex.HttpStatus);
         Assert.Equal("invalid_api_usage", ex.ErrorType);
         Assert.Equal("access_token_not_found", ex.Reason);
         Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(GoCardlessSamples.Message, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(
+            logger.Entries, entry => entry.Message.Contains(GoCardlessSamples.Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// An error type or reason that does not have the shape of a code (upper case, spaces, a line break, too long) is
+    /// left out of the exception and of the log.
+    /// </summary>
+    /// <param name="code">The code GoCardless sent.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("Invalid_Api_Usage")]
+    [InlineData("free text with spaces")]
+    [InlineData("line\\nbreak")]
+    [InlineData("secret-token_123")]
+    [InlineData("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")]
+    public async Task GetBillingRequestAsync_ErrorCodeOfAnotherShape_IsLeftOutOfTheMessageAndTheLog(string code)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var body = "{\"error\":{\"type\":\"" + code + "\",\"errors\":[{\"reason\":\"" + code + "\"}]}}";
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.BadRequest, body);
+        var logger = new RecordingLogger<GoCardlessApiClient>();
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => GetSampleAsync(CreateClient(handler, logger: logger)));
+
+        Assert.Null(ex.ErrorType);
+        Assert.Null(ex.Reason);
+        Assert.DoesNotContain(code, ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(logger.Entries, entry => entry.Message.Contains(code, StringComparison.Ordinal));
     }
 
     /// <summary>An error page that is not JSON still raises the failure with the status alone.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetBillingRequestAsync_RaisesOnAnErrorPageThatIsNotJson()
+    public async Task GetBillingRequestAsync_ErrorPageNotJson_RaisesWithTheStatusAlone()
     {
         var handler = new FakeHttpMessageHandler();
-        handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.BadGateway, "<html>bad gateway</html>");
+        handler.Reply(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            HttpStatusCode.BadGateway,
+            "<html>bad gateway</html>");
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => CreateClient(handler).GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => GetSampleAsync(CreateClient(handler)));
 
         Assert.Equal(HttpStatusCode.BadGateway, ex.HttpStatus);
         Assert.Null(ex.ErrorType);
         Assert.Null(ex.Reason);
     }
 
-    /// <summary>A success answer that is not the promised JSON is a failure, not an empty billing request.</summary>
+    /// <summary>
+    /// A success answer that is not the promised JSON is a failure of its own kind, not an empty billing request.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetBillingRequestAsync_RaisesOnABodyThatIsNotJson()
+    public async Task GetBillingRequestAsync_BodyNotJson_RaisesUnreadableBody()
     {
         var handler = new FakeHttpMessageHandler();
         handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, "not json");
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => CreateClient(handler).GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None));
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => GetSampleAsync(CreateClient(handler)));
 
+        Assert.Equal(GoCardlessFailureKind.UnreadableBody, ex.Kind);
         Assert.Null(ex.HttpStatus);
+    }
+
+    /// <summary>
+    /// A broken connection is a transport failure, with a warning that names the exception type only.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetBillingRequestAsync_BrokenConnection_RaisesTransportAndWarns()
+    {
+        var handler = new FaultingHttpMessageHandler(_ => new HttpRequestException("SECRET-CONNECTION-DETAIL"));
+        var logger = new RecordingLogger<GoCardlessApiClient>();
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => GetSampleAsync(CreateClient(handler, logger: logger)));
+
+        Assert.Equal(GoCardlessFailureKind.Transport, ex.Kind);
+        Assert.IsType<HttpRequestException>(ex.InnerException);
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains(nameof(HttpRequestException), warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET-CONNECTION-DETAIL", warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("SECRET-CONNECTION-DETAIL", ex.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A call that times out while the caller did not cancel is a timeout failure, with a warning.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetBillingRequestAsync_Timeout_RaisesTimeoutAndWarns()
+    {
+        var handler = new FaultingHttpMessageHandler(_ => new TaskCanceledException("the request timed out"));
+        var logger = new RecordingLogger<GoCardlessApiClient>();
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => GetSampleAsync(CreateClient(handler, logger: logger)));
+
+        Assert.Equal(GoCardlessFailureKind.Timeout, ex.Kind);
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+        Assert.Contains("timed out", warning.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A cancellation the caller asked for stays a cancellation: it is not turned into a failure and not logged.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetBillingRequestAsync_CancelledByTheCaller_StaysACancellation()
+    {
+        var handler = new FaultingHttpMessageHandler(token => new OperationCanceledException(token));
+        var logger = new RecordingLogger<GoCardlessApiClient>();
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => CreateClient(handler, logger: logger).GetBillingRequestAsync(
+                GoCardlessSamples.BillingRequestId, cancelled.Token));
+
+        Assert.Empty(logger.Entries);
     }
 
     /// <summary>A client cannot be built without a token.</summary>
     [Fact]
-    public void Constructor_RefusesABlankToken()
+    public void Constructor_BlankToken_Refuses()
     {
-        Assert.Throws<ArgumentException>(() => new GoCardlessApiClient(new HttpClient(new FakeHttpMessageHandler()), GoCardlessMode.Sandbox, " ", NullLogger.Instance));
+        Assert.Throws<ArgumentException>(
+            () => new GoCardlessApiClient(
+                new HttpClient(new FakeHttpMessageHandler()), GoCardlessMode.Sandbox, " ", NullLogger.Instance));
     }
 
     /// <summary>A mode that is not defined has no host, so a client for it cannot send anything.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetBillingRequestAsync_RefusesAModeThatIsNotDefined()
+    public async Task GetBillingRequestAsync_UndefinedMode_RefusesBeforeAnyCall()
     {
         var handler = new FakeHttpMessageHandler();
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
-            () => CreateClient(handler, (GoCardlessMode)0).GetBillingRequestAsync(GoCardlessSamples.BillingRequestId, CancellationToken.None));
+            () => GetSampleAsync(CreateClient(handler, (GoCardlessMode)0)));
 
         Assert.Empty(handler.Requests);
     }

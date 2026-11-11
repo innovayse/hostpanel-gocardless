@@ -1,6 +1,8 @@
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 
-/// <summary>Synthetic GoCardless answers shaped like the API writes them. Nothing in them is a real id, token or payer.</summary>
+/// <summary>
+/// Synthetic GoCardless answers shaped like the API writes them. Nothing in them is a real id, token or payer.
+/// </summary>
 internal static class GoCardlessSamples
 {
     /// <summary>The billing request id every sample uses; it is the gateway order id of the plugin.</summary>
@@ -28,17 +30,23 @@ internal static class GoCardlessSamples
     public const string RefundsPath = "/refunds";
 
     /// <summary>The hosted page the sandbox sample flow sends the payer to.</summary>
-    public const string SandboxHostedPage = "https://pay-sandbox.gocardless.com/billing/static/flow?id=BRF0000SYNTHETIC1";
+    public const string SandboxHostedPage =
+        "https://pay-sandbox.gocardless.com/billing/static/flow?id=BRF0000SYNTHETIC1";
 
     /// <summary>The hosted page the live sample flow sends the payer to.</summary>
     public const string LiveHostedPage = "https://pay.gocardless.com/billing/static/flow?id=BRF0000SYNTHETIC1";
 
-    /// <summary>The free text GoCardless puts in the <c>message</c> of an error; no failure of the plugin may repeat it.</summary>
+    /// <summary>The free text GoCardless puts in the <c>message</c> of an error; no failure may repeat it.</summary>
     public const string Message = "SECRET-MESSAGE-TEXT";
+
+    /// <summary>The answer GoCardless gives for a resource that does not exist.</summary>
+    public static readonly string ResourceNotFoundError = Error("invalid_api_usage", "resource_not_found");
 
     /// <summary>Builds a billing request answer.</summary>
     /// <param name="status">The billing request status word.</param>
-    /// <param name="paymentId">The id of the payment the billing request created, or <see langword="null"/> for none.</param>
+    /// <param name="paymentId">
+    /// The id of the payment the billing request created, or <see langword="null"/> for none.
+    /// </param>
     /// <param name="id">The billing request id the answer carries.</param>
     /// <returns>The JSON.</returns>
     public static string BillingRequest(string status, string? paymentId = PaymentId, string id = BillingRequestId)
@@ -60,7 +68,9 @@ internal static class GoCardlessSamples
     /// <param name="status">The payment status word.</param>
     /// <param name="amount">The amount as a JSON number, or <see langword="null"/> to leave the amount out.</param>
     /// <param name="currency">The alphabetic currency code, or <see langword="null"/> to leave it out.</param>
-    /// <param name="amountRefunded">The refunded total as a JSON number, or <see langword="null"/> to leave it out.</param>
+    /// <param name="amountRefunded">
+    /// The refunded total as a JSON number, or <see langword="null"/> to leave it out.
+    /// </param>
     /// <param name="id">The payment id the answer carries.</param>
     /// <returns>The JSON.</returns>
     public static string Payment(
@@ -91,7 +101,7 @@ internal static class GoCardlessSamples
 
     /// <summary>Builds the refund object, without the wrapper a single answer puts around it.</summary>
     /// <param name="status">The refund status word.</param>
-    /// <param name="hostRefundId">The host refund id kept in the metadata, or <see langword="null"/> for no metadata.</param>
+    /// <param name="hostRefundId">The host refund id kept in the metadata, or <see langword="null"/> for none.</param>
     /// <param name="id">The refund id.</param>
     /// <returns>The JSON object.</returns>
     public static string RefundObject(string status = "created", string? hostRefundId = null, string id = RefundId)
@@ -102,7 +112,7 @@ internal static class GoCardlessSamples
 
     /// <summary>Builds a refund answer.</summary>
     /// <param name="status">The refund status word.</param>
-    /// <param name="hostRefundId">The host refund id kept in the metadata, or <see langword="null"/> for no metadata.</param>
+    /// <param name="hostRefundId">The host refund id kept in the metadata, or <see langword="null"/> for none.</param>
     /// <param name="id">The refund id.</param>
     /// <returns>The JSON.</returns>
     public static string Refund(string status = "created", string? hostRefundId = null, string id = RefundId)
@@ -115,7 +125,7 @@ internal static class GoCardlessSamples
     /// <returns>The JSON, with no cursor for a next page.</returns>
     public static string RefundList(params string[] refunds)
     {
-        return "{\"refunds\":[" + string.Join(",", refunds) + "],\"meta\":{\"cursors\":{\"before\":null,\"after\":null},\"limit\":500}}";
+        return RefundListWithCursor("null", refunds);
     }
 
     /// <summary>Builds the answer of a refund list that has a next page.</summary>
@@ -123,20 +133,39 @@ internal static class GoCardlessSamples
     /// <returns>The JSON, with a cursor for the next page.</returns>
     public static string RefundListWithNextPage(params string[] refunds)
     {
-        return "{\"refunds\":[" + string.Join(",", refunds) + "],\"meta\":{\"cursors\":{\"before\":null,\"after\":\"RF0000NEXT\"},\"limit\":500}}";
+        return RefundListWithCursor("\"RF0000NEXT\"", refunds);
     }
 
-    /// <summary>Builds an error answer the way GoCardless writes it, with a message the plugin must never repeat.</summary>
-    /// <param name="type">The error type code.</param>
-    /// <param name="reason">The error reason code, or <see langword="null"/> for an error without individual errors.</param>
-    /// <param name="conflictingResourceId">The id of the conflicting resource, or <see langword="null"/> for none.</param>
+    /// <summary>
+    /// Builds an error answer the way GoCardless writes it, with a message the plugin must never repeat.
+    /// </summary>
+    /// <param name="type">The error type code, written into the JSON as given.</param>
+    /// <param name="reason">
+    /// The error reason code, or <see langword="null"/> for an error without individual errors.
+    /// </param>
+    /// <param name="conflictingResourceId">
+    /// The id of the conflicting resource, or <see langword="null"/> for none.
+    /// </param>
     /// <returns>The JSON.</returns>
     public static string Error(string type, string? reason = null, string? conflictingResourceId = null)
     {
-        var links = conflictingResourceId is null ? "{}" : "{\"conflicting_resource_id\":\"" + conflictingResourceId + "\"}";
+        var links = conflictingResourceId is null
+            ? "{}"
+            : "{\"conflicting_resource_id\":\"" + conflictingResourceId + "\"}";
         var errors = reason is null
             ? "[]"
             : "[{\"reason\":\"" + reason + "\",\"message\":\"" + Message + "\",\"links\":" + links + "}]";
-        return "{\"error\":{\"message\":\"" + Message + "\",\"type\":\"" + type + "\",\"code\":409,\"errors\":" + errors + "}}";
+        return "{\"error\":{\"message\":\"" + Message + "\",\"type\":\"" + type + "\",\"code\":409,\"errors\":"
+            + errors + "}}";
+    }
+
+    /// <summary>Builds a refund list answer with the given cursor for the next page.</summary>
+    /// <param name="after">The cursor as JSON: <c>null</c> or a quoted text.</param>
+    /// <param name="refunds">The refund objects to list, already written as JSON.</param>
+    /// <returns>The JSON.</returns>
+    private static string RefundListWithCursor(string after, string[] refunds)
+    {
+        return "{\"refunds\":[" + string.Join(",", refunds) + "],\"meta\":{\"cursors\":{\"before\":null,\"after\":"
+            + after + "},\"limit\":500}}";
     }
 }

@@ -7,7 +7,7 @@ public sealed class GoCardlessAmountsTests
 {
     /// <summary>The limit is the largest 32-bit integer, which is what GoCardless takes.</summary>
     [Fact]
-    public void MaxMinor_IsTheLargestThirtyTwoBitInteger()
+    public void MaxMinor_Limit_IsTheLargestThirtyTwoBitInteger()
     {
         Assert.Equal(int.MaxValue, GoCardlessAmounts.MaxMinor);
     }
@@ -18,7 +18,7 @@ public sealed class GoCardlessAmountsTests
     [InlineData(1L)]
     [InlineData(1050L)]
     [InlineData(2147483647L)]
-    public void ToWire_KeepsAnAmountInsideTheRange(long amountMinor)
+    public void ToWire_AmountInRange_KeepsIt(long amountMinor)
     {
         Assert.Equal(amountMinor, GoCardlessAmounts.ToWire(amountMinor));
     }
@@ -31,7 +31,7 @@ public sealed class GoCardlessAmountsTests
     [InlineData(int.MaxValue + 1L)]
     [InlineData(long.MaxValue)]
     [InlineData(long.MinValue)]
-    public void ToWire_RefusesAnAmountOutsideTheRange(long amountMinor)
+    public void ToWire_AmountOutOfRange_Refuses(long amountMinor)
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => GoCardlessAmounts.ToWire(amountMinor));
     }
@@ -46,7 +46,7 @@ public sealed class GoCardlessAmountsTests
     [InlineData(1L, 1L)]
     [InlineData(2147483647L, 2147483647L)]
     [InlineData(int.MaxValue + 1L, null)]
-    public void ReadPositive_ReadsOnlyAKnownPositiveAmount(long? value, long? expected)
+    public void ReadPositive_ReportedAmount_ReadsOnlyAKnownPositiveOne(long? value, long? expected)
     {
         Assert.Equal(expected, GoCardlessAmounts.ReadPositive(value));
     }
@@ -61,7 +61,7 @@ public sealed class GoCardlessAmountsTests
     [InlineData(400L, 400L)]
     [InlineData(2147483647L, 2147483647L)]
     [InlineData(int.MaxValue + 1L, null)]
-    public void ReadTotal_ReadsOnlyAKnownTotal(long? value, long? expected)
+    public void ReadTotal_ReportedTotal_ReadsOnlyAKnownOne(long? value, long? expected)
     {
         Assert.Equal(expected, GoCardlessAmounts.ReadTotal(value));
     }

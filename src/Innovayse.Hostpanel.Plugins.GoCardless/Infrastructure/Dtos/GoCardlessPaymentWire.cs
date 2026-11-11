@@ -10,11 +10,11 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Dtos;
 /// <param name="AmountRefunded">The amount already refunded in minor units.</param>
 /// <param name="Currency">The alphabetic ISO 4217 currency code, for example <c>EUR</c>.</param>
 internal sealed record GoCardlessPaymentWire(
-    [property: JsonPropertyName("id")] string? Id,
-    [property: JsonPropertyName("status")] string? Status,
-    [property: JsonPropertyName("amount")] long? Amount = null,
-    [property: JsonPropertyName("amount_refunded")] long? AmountRefunded = null,
-    [property: JsonPropertyName("currency")] string? Currency = null)
+    [property: JsonPropertyName(GoCardlessMembers.Id)] string? Id,
+    [property: JsonPropertyName(GoCardlessMembers.Status)] string? Status,
+    [property: JsonPropertyName(GoCardlessMembers.Amount)] long? Amount = null,
+    [property: JsonPropertyName(GoCardlessMembers.AmountRefunded)] long? AmountRefunded = null,
+    [property: JsonPropertyName(GoCardlessMembers.Currency)] string? Currency = null)
 {
     /// <summary>Converts the wire payment into the plugin's own payment.</summary>
     /// <returns>The payment.</returns>

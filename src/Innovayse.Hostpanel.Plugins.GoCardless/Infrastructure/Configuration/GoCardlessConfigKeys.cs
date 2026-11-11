@@ -15,6 +15,9 @@ internal static class GoCardlessConfigKeys
     /// <summary>The alphabetic ISO 4217 currency the plugin charges in.</summary>
     public const string Currency = "currency";
 
-    /// <summary>Whether a payer whose bank cannot do an instant bank payment may pay by bank debit instead, <c>true</c> or <c>false</c>.</summary>
+    /// <summary>
+    /// Whether a payer whose bank cannot do an instant bank payment may pay by bank debit instead, <c>true</c> or
+    /// <c>false</c>.
+    /// </summary>
     public const string BankDebitFallback = "bank_debit_fallback";
 }

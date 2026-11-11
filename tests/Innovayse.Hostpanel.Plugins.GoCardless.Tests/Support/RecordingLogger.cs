@@ -2,7 +2,10 @@ using Microsoft.Extensions.Logging;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 
-/// <summary>A logger that keeps every formatted line with its level, so a test can assert what a log line says and does not carry.</summary>
+/// <summary>
+/// A logger that keeps every formatted line with its level, so a
+/// test can assert what a log line says and does not carry.
+/// </summary>
 /// <typeparam name="T">The category type, as in <see cref="ILogger{TCategoryName}"/>.</typeparam>
 internal sealed class RecordingLogger<T> : ILogger<T>
 {
@@ -26,7 +29,12 @@ internal sealed class RecordingLogger<T> : ILogger<T>
     }
 
     /// <inheritdoc/>
-    public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+    public void Log<TState>(
+        LogLevel logLevel,
+        EventId eventId,
+        TState state,
+        Exception? exception,
+        Func<TState, Exception?, string> formatter)
     {
         _entries.Add((logLevel, formatter(state, exception)));
     }

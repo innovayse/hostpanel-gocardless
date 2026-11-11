@@ -8,9 +8,9 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Dtos;
 /// <param name="Status">The billing request status word, for example <c>fulfilled</c>.</param>
 /// <param name="Links">The resources linked to the billing request, including the payment once it exists.</param>
 internal sealed record GoCardlessBillingRequestWire(
-    [property: JsonPropertyName("id")] string? Id,
-    [property: JsonPropertyName("status")] string? Status,
-    [property: JsonPropertyName("links")] GoCardlessBillingRequestLinksWire? Links = null)
+    [property: JsonPropertyName(GoCardlessMembers.Id)] string? Id,
+    [property: JsonPropertyName(GoCardlessMembers.Status)] string? Status,
+    [property: JsonPropertyName(GoCardlessMembers.Links)] GoCardlessBillingRequestLinksWire? Links = null)
 {
     /// <summary>Converts the wire billing request into the plugin's own billing request.</summary>
     /// <returns>The billing request.</returns>

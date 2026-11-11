@@ -31,7 +31,8 @@ internal sealed class GatewayHarness
         }
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
-        Gateway = new GoCardlessPaymentGateway(configuration, Logger, new HttpClient(Handler));
+        Factory = new FakeHttpClientFactory(new HttpClient(Handler));
+        Gateway = new GoCardlessPaymentGateway(configuration, Logger, Factory);
     }
 
     /// <summary>Gets the fake GoCardless the gateway talks to.</summary>
@@ -39,6 +40,11 @@ internal sealed class GatewayHarness
 
     /// <summary>Gets the logger that keeps every line the gateway writes.</summary>
     public RecordingLogger<GoCardlessPaymentGateway> Logger { get; } = new();
+
+    /// <summary>
+    /// Gets the client factory the gateway was built with, which remembers the names it was asked for.
+    /// </summary>
+    public FakeHttpClientFactory Factory { get; }
 
     /// <summary>Gets the gateway under test.</summary>
     public GoCardlessPaymentGateway Gateway { get; }

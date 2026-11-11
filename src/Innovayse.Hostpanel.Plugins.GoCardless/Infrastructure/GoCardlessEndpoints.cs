@@ -8,7 +8,9 @@ internal static class GoCardlessEndpoints
     /// <summary>The path of the billing requests collection: create a billing request.</summary>
     public const string BillingRequests = "/billing_requests";
 
-    /// <summary>The path of the billing request flows collection: create the hosted page flow of a billing request.</summary>
+    /// <summary>
+    /// The path of the billing request flows collection: create the hosted page flow of a billing request.
+    /// </summary>
     public const string BillingRequestFlows = "/billing_request_flows";
 
     /// <summary>The path of the refunds collection: create a refund and list the refunds of a payment.</summary>
@@ -61,6 +63,7 @@ internal static class GoCardlessEndpoints
     /// <returns>The path with the payment filter and the page size.</returns>
     public static string RefundList(string paymentId)
     {
-        return $"{Refunds}?payment={Uri.EscapeDataString(paymentId)}&limit={RefundListLimit}";
+        var payment = $"{GoCardlessMembers.Payment}={Uri.EscapeDataString(paymentId)}";
+        return $"{Refunds}?{payment}&{GoCardlessMembers.Limit}={RefundListLimit}";
     }
 }

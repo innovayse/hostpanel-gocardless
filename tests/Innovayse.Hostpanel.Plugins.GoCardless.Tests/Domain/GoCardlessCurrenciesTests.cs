@@ -14,7 +14,7 @@ public sealed class GoCardlessCurrenciesTests
     [InlineData("eur", "EUR", "978")]
     [InlineData("GBP", "GBP", "826")]
     [InlineData("gbp", "GBP", "826")]
-    public void FromAlpha_FindsASupportedCurrency(string alpha, string expectedAlpha, string expectedNumeric)
+    public void FromAlpha_SupportedCurrency_FindsIt(string alpha, string expectedAlpha, string expectedNumeric)
     {
         var currency = GoCardlessCurrencies.FromAlpha(alpha);
 
@@ -31,7 +31,7 @@ public sealed class GoCardlessCurrenciesTests
     [InlineData("")]
     [InlineData(" ")]
     [InlineData(null)]
-    public void FromAlpha_FindsNothingElse(string? alpha)
+    public void FromAlpha_OtherOrBlankCode_FindsNothing(string? alpha)
     {
         Assert.Null(GoCardlessCurrencies.FromAlpha(alpha));
     }

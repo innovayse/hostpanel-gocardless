@@ -2,7 +2,7 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 
 /// <summary>
 /// The status of a GoCardless payment as the Payments API reports it. Read with
-/// <see cref="GoCardlessWire.Parse{TEnum}"/>, which ignores the underscores of the wire words (<c>paid_out</c> reads as
+/// <see cref="GoCardlessStatusWords.Parse{TEnum}"/>, which reads the snake case wire words (<c>paid_out</c> reads as
 /// <see cref="PaidOut"/>). Values start at 1.
 /// </summary>
 internal enum GoCardlessPaymentStatus

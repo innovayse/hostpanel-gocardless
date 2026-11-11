@@ -2,7 +2,10 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 
-/// <summary>The shape of GoCardless access tokens: a sandbox token starts with <c>sandbox_</c> and a live token with <c>live_</c>.</summary>
+/// <summary>
+/// The shape of GoCardless access tokens: a sandbox token starts with <c>sandbox_</c> and a live token with
+/// <c>live_</c>.
+/// </summary>
 internal static class GoCardlessAccessTokens
 {
     /// <summary>The prefix of a sandbox access token.</summary>
@@ -26,13 +29,15 @@ internal static class GoCardlessAccessTokens
     }
 
     /// <summary>
-    /// Tells whether a token belongs to a mode. A live token in sandbox mode, or the other way round, is a mistake that
-    /// would send a test through a live account or real money through a payment meant as a test, so it is refused before
-    /// any call.
+    /// Tells whether a token belongs to a mode. A live token in sandbox mode, or the other
+    /// way round, is a mistake that would send a test through a live account or real money
+    /// through a payment meant as a test, so it is refused before any call.
     /// </summary>
     /// <param name="mode">The mode.</param>
     /// <param name="token">The access token; never written to a log or a message.</param>
-    /// <returns><see langword="true"/> when the token starts with the prefix of the mode and has something after it.</returns>
+    /// <returns>
+    /// <see langword="true"/> when the token starts with the prefix of the mode and has something after it.
+    /// </returns>
     public static bool Matches(GoCardlessMode mode, string token)
     {
         var prefix = Prefix(mode);

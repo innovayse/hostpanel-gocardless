@@ -68,10 +68,10 @@ private key never enters this repository, a pull request or a developer machine.
 2. Merge to `main`; `ci.yml` must be green (build with warnings as errors, tests, package check).
 3. Push the tag `vX.Y.Z`. `release.yml` verifies the tag equals the project and manifest versions,
    builds and tests, then stops at the protected `release` environment, which needs a reviewer.
-4. After approval the job stages the two files, builds the signer from a pinned commit of the
+4. After approval the job stages the assembly, `plugin.json`, `CHANGELOG.md`, `assets/icon.svg` and the screenshots, builds the signer from a pinned commit of the
    public Hostpanel repository (`HOSTPANEL_SIGNER_REF`), signs the folder with the environment
    secrets `PLUGIN_SIGNING_KEY` (the base64 of the 32-byte private key) and
-   `PLUGIN_SIGNING_KEY_ID`, zips `plugin.json`, the assembly and `plugin.sig`, and attaches the
+   `PLUGIN_SIGNING_KEY_ID`, zips that folder with `plugin.sig`, and attaches the
    zip and its SHA-256 to a GitHub release.
    The `publish` job then uploads that same zip, downloaded from the release, to the plugin
    marketplace with `HOSTPANEL_PLUGINS_API_KEY`; a re-run reuses the release and never signs twice.

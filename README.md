@@ -21,8 +21,8 @@ on request. It is an external plugin: a separate .NET class library that referen
 
 | Host operation | GoCardless API | Notes |
 |---|---|---|
-| Start a payment | `POST /billing_requests`, then `POST /billing_request_flows` | A billing request with one payment request (the amount as a whole number of minor units, the currency, a description that is the invoice text or else the order number) and `fallback_enabled` from the setting, with the order number in `metadata`. The flow sends the payer back to the host's return address when it ends and when there is no way forward in it. The payer is redirected to the flow's `authorisation_url`, and only an `https` address on exactly the hosted page host of the configured environment (`pay.gocardless.com` live, `pay-sandbox.gocardless.com` sandbox) is ever returned to the host. The return address must be an absolute `https` address. The billing request id is the gateway order id. The billing request's `Idempotency-Key` is a digest of the order number, amount, currency, return address and fallback choice: a retry meets its own earlier billing request (GoCardless answers `409 idempotent_creation_conflict` naming it, and the plugin reads that billing request), and a changed request never gets an earlier one back. The flow takes no idempotency key. The language of the instruction is not sent. |
-| Read the status | `GET /billing_requests/{id}`, then `GET /payments/{id}` | See "Payment states" below. A billing request GoCardless does not know is `Declined`, unless the token of the other mode is saved and knows it: then the plugin raises a clear mode mismatch error, because the payment was made in the other mode. Every other refusal (401, 403, 422, 429) and an outage are raised, never read as a state, so the host asks again. |
+| Start a payment | `POST /billing_requests`, then `POST /billing_request_flows` | A billing request with one payment request (the amount as a whole number of minor units, the currency, a description that is the invoice text or else the order number, cut to 100 characters, a limit the plugin chose because the API reference states none) and `fallback_enabled` from the setting, with the order number in `metadata`. The flow sends the payer back to the host's return address when it ends and when there is no way forward in it. The payer is redirected to the flow's `authorisation_url`, and only an `https` address on exactly the hosted page host of the configured environment (`pay.gocardless.com` live, `pay-sandbox.gocardless.com` sandbox) is ever returned to the host. The return address must be an absolute `https` address. The billing request id is the gateway order id. The billing request's `Idempotency-Key` is a digest of the order number, amount, currency, return address and fallback choice: a retry meets its own earlier billing request (GoCardless answers `409 idempotent_creation_conflict` naming it, and the plugin reads that billing request), and a changed request never gets an earlier one back. The flow takes no idempotency key. The language of the instruction is not sent. |
+| Read the status | `GET /billing_requests/{id}`, then `GET /payments/{id}` | See "Payment states" below. A billing request GoCardless says does not exist (HTTP 404 with the error type `invalid_api_usage` and the reason `resource_not_found`) is `Declined`; any other 404, such as one from a proxy, is raised. It stays `Declined` unless the token of the other mode is saved and knows it: then the plugin raises a clear mode mismatch error, because the payment was made in the other mode. Every other refusal (401, 403, 422, 429) and an outage are raised, never read as a state, so the host asks again. |
 | Refund | `GET` billing request, `GET` payment, then `POST /refunds` (and `GET /refunds?payment=` on a retry) | Full or partial, only for a `confirmed` or `paid_out` payment. See "Refunds" below. |
 | Cancel | not supported | The plugin does not implement `IPaymentCancelPlugin`. |
 
@@ -43,8 +43,8 @@ A bank debit settles days after it is created, so the plugin reports a payment a
 | any status this plugin does not know | `Pending` | Never read as success. |
 | `cancelled` | `Declined` | The payment was cancelled. |
 | `customer_approval_denied` | `Declined` | The payer denied approval. |
-| `failed` | `Declined` | The payment failed. |
-| `charged_back` | `Declined` | The money was taken back, so the payment is not paid. |
+| `failed` | `Declined` | The payment failed. A warning is logged, because the host may have credited it earlier. |
+| `charged_back` | `Declined` | The money was taken back, so the payment is not paid. A warning is logged, because the host may have credited it earlier. |
 
 The billing request comes first: `pending`, `ready_to_fulfil`, `fulfilling` and unknown statuses are `Pending` (the payment is not read), `cancelled` is `Declined`, and `fulfilled` names the payment that is then read.
 
@@ -52,7 +52,9 @@ A `Paid` answer carries the payment id as transaction id, the amount in minor un
 the billing request and the payment answered are the ones asked for, the currency is one the plugin knows (EUR or GBP) and the amount is a known positive number. Anything else that says `confirmed` or `paid_out`,
 and an answer for another billing request or payment, is `Pending` and logs a warning, so it credits nothing. A fulfilled billing request that names no payment is `Pending` with a warning.
 
-GoCardless can still report `failed` for a payment it confirmed, when a bank sends its failure late. The host stops asking once a payment is paid, so a failure after that is not seen by this plugin.
+Status words are read by exact match with the snake case spelling GoCardless documents; a word with another case, a sign, spaces, a number or a list of words is unknown and so `Pending`.
+
+GoCardless can still report `failed` for a payment it confirmed, when a bank sends its failure late. The host stops asking once a payment is paid, so a failure after that is not seen by this plugin; when the plugin is asked again and sees `failed` or `charged_back`, it logs a warning.
 
 ## Refunds
 
@@ -60,7 +62,8 @@ GoCardless can still report `failed` for a payment it confirmed, when a bank sen
 - The payment's `amount_refunded` is the total GoCardless has refunded. A total that is missing, negative or above 2147483647 cannot be trusted: the refund throws and sends nothing.
 - When that total already reaches the host's `AlreadyRefundedMinor` plus this amount, the refund is a retry. The plugin lists the payment's refunds (`GET /refunds?payment={id}&limit=500`) and answers the reference of the one that carries the host's refund id in its `metadata` and is `created`, `pending_submission`, `submitted` or `paid`.
   When none does, or the list has more than one page and the id is not on the first, the refund throws and sends nothing, because the total cannot be attributed to this refund.
-- Otherwise the refund is sent: the amount, `total_amount_confirmation` (the refunded total plus this amount, which GoCardless refuses when it does not match what it has refunded), the payment link, the host's refund id in `metadata`, and the host's refund id as the `Idempotency-Key`.
+- Otherwise the refund is sent: the amount, `total_amount_confirmation` (the refunded total plus this amount, which GoCardless refuses when it does not match what it has refunded), the payment link, the host's refund id in `metadata`, and a digest of the host's refund id as the `Idempotency-Key`.
+- A refund made in the GoCardless dashboard raises `amount_refunded` too. A host refund made after it can look like a retry of a refund that never happened, and then throws and sends nothing instead of paying twice; the administrator reconciles it by hand.
 - A refund GoCardless reports as `cancelled`, `bounced`, `funds_returned` or in an unknown status is raised, never reported as done.
 - The overload of `RefundAsync` without a refund id throws `NotSupportedException`: the host calls the one with the refund id, and a repeat without an id could not be told from a new refund.
 
@@ -92,11 +95,12 @@ These follow GoCardless's published API reference and client libraries and have 
 - The hosted pages are on `pay.gocardless.com` (live) and `pay-sandbox.gocardless.com` (sandbox). If the flow answers another host, creating a payment fails closed and the host list in `GoCardlessHosts` must change.
 - Access tokens start with `sandbox_` for the sandbox and `live_` for live.
 - A repeated create call with an idempotency key answers `409` with the error reason `idempotent_creation_conflict` and `links.conflicting_resource_id` (this is how the official client libraries recognise it), and a refund keeps that key long enough to cover the retries of one host refund.
+- A resource that does not exist answers HTTP 404 with the error type `invalid_api_usage` and the reason `resource_not_found`.
 - `payment_request` takes `GBP` and `EUR` only; GBP for payers in the UK and EUR for payers in the supported euro area countries.
 - The refunds list can be filtered by `payment` and returns the `metadata` of each refund, and a refund answers its `status` with one of the words listed above.
 - Refunds are enabled on the GoCardless account that the token belongs to, and the creditor has enough balance for them.
 - The sandbox moves a payment to `confirmed` without waiting days, as a real bank debit would.
-- The description of a payment request has no length limit short of what an invoice description needs.
+- A payment request description of up to 100 characters is accepted.
 - Instant bank payments reach `confirmed` (the status the plugin treats as collected) rather than stopping at `submitted`.
 
 ## Marketplace listing

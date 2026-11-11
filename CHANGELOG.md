@@ -18,14 +18,15 @@ The first release; the version in `plugin.json` and the project is 1.0.0, and th
   A retry of the same create request meets its own earlier billing request through the idempotency key.
 - A status read through the billing request and the payment it created. `Paid` only when GoCardless says the payment is `confirmed` or `paid_out`, with the
   payment id as transaction id, a known currency and a known positive amount. `pending_customer_approval`, `pending_submission`, `submitted` and unknown statuses
-  are `Pending`; `cancelled`, `customer_approval_denied`, `failed` and `charged_back` are `Declined`. Only a billing request GoCardless does not know is declined;
+  are `Pending`; `cancelled`, `customer_approval_denied`, `failed` and `charged_back` are `Declined`. Only a billing request GoCardless says does not exist (404 with `invalid_api_usage` and `resource_not_found`) is declined; a payment that fails or is charged back is also logged as a warning;
   every other refusal and every outage is raised.
-- Full and partial refunds of a confirmed or paid out payment, safe to retry: the host's refund id is the `Idempotency-Key` and is kept in the refund's metadata,
+- Full and partial refunds of a confirmed or paid out payment, safe to retry: a digest of the host's refund id is the `Idempotency-Key` and the id itself is kept in the refund's metadata,
   the new refunded total goes to GoCardless as `total_amount_confirmation`, a retry is recognised by the refunded total GoCardless reports, and a total that
   cannot be read throws and sends nothing. The overload without a refund id is not supported.
 - Typed settings: mode, sandbox and live access tokens (secrets, trimmed and checked against the mode), currency (EUR or GBP) and the bank debit fallback, with
   English, Russian and Armenian texts. The sandbox and the live environment have their own API host, token and hosted page host, and never mix.
 - No webhook, no route, no capability and no external origin: the SDK gives a callback no way to settle a payment, so settlement is the host's polling of the status.
+- Status words are read by exact match with the documented snake case spelling, a payment description is cut to 100 characters, and a failure carries a kind (vendor error, unreadable body, timeout, transport, foreign host, refund not done) and only error codes of the shape `[a-z0-9_]{1,64}`, never GoCardless free text.
 - Amounts are whole numbers of minor units that fit a 32-bit integer, as GoCardless takes them; nothing is rounded and an amount outside the range is refused.
 - A billing request unknown under the token of the mode but known under the token of the other mode is raised as a mode mismatch.
 - The plugin icon, the cover and the screenshots show the official GoCardless logo from the GoCardless brand guidelines, unaltered.
