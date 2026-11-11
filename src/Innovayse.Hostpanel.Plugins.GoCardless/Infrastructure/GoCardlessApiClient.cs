@@ -16,10 +16,20 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 /// <summary>
 /// Low-level HTTP client for the GoCardless API calls this plugin uses: billing requests and their hosted page flows,
 /// payments and refunds. It turns every failure into a <see cref="GoCardlessApiException"/> and never logs or reports
-/// the access token or a response body.
+/// the access token or a response body. An answer is read only up to <see cref="MaxResponseBytes"/>, and only when it
+/// comes from the host that was called.
 /// </summary>
 internal sealed class GoCardlessApiClient : IGoCardlessApi
 {
+    /// <summary>
+    /// The most bytes of an answer the client reads, for a success and for a failure alike; the answers it expects are
+    /// a few kilobytes at most, and the largest is a list of up to 500 refunds.
+    /// </summary>
+    public const int MaxResponseBytes = 1024 * 1024;
+
+    /// <summary>How many bytes of an answer are read in one step.</summary>
+    private const int ReadChunkBytes = 8192;
+
     /// <summary>The scheme the access token is sent under.</summary>
     private const string BearerScheme = "Bearer";
 
@@ -221,7 +231,8 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// </param>
     /// <returns>The response body text.</returns>
     /// <exception cref="GoCardlessApiException">
-    /// GoCardless answered with a failure status, or could not be reached in time.
+    /// GoCardless answered with a failure status, answered from another host, answered with more than
+    /// <see cref="MaxResponseBytes"/>, or could not be reached in time.
     /// </exception>
     private async Task<string> SendAsync(
         HttpMethod method,
@@ -231,7 +242,8 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         string? idempotencyKey,
         CancellationToken ct)
     {
-        using var request = new HttpRequestMessage(method, new Uri(GoCardlessEndpoints.BaseAddress(_mode) + path));
+        var address = new Uri(GoCardlessEndpoints.BaseAddress(_mode) + path);
+        using var request = new HttpRequestMessage(method, address);
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(JsonMediaType));
         request.Headers.Authorization = new AuthenticationHeaderValue(BearerScheme, _accessToken);
         request.Headers.TryAddWithoutValidation(VersionHeader, ApiVersion);
@@ -249,8 +261,11 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
         try
         {
-            using var response = await _http.SendAsync(request, linked.Token);
-            var text = await response.Content.ReadAsStringAsync(linked.Token);
+            // The headers only: with the default the client reads the whole body into memory before it returns, which
+            // would make the limit on the body below no limit at all.
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
+            RequireCalledHost(response, address, operation);
+            var text = await ReadBoundedAsync(response.Content, operation, response.StatusCode, linked.Token);
             if (response.IsSuccessStatusCode)
             {
                 return text;
@@ -258,17 +273,80 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
 
             throw Failure(operation, response.StatusCode, text);
         }
-        catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
         {
-            // Only the timeout fired: the caller did not cancel.
+            // Only the timeout fired: the caller did not cancel. The cause is dropped: it names nothing the message
+            // needs, and a network exception can carry parts of the request.
             _logger.LogWarning("GoCardless {Operation} timed out", operation);
-            throw new GoCardlessApiException(operation, GoCardlessFailureKind.Timeout, innerException: ex);
+            throw new GoCardlessApiException(operation, GoCardlessFailureKind.Timeout);
         }
         catch (HttpRequestException ex)
         {
             _logger.LogWarning(
                 "GoCardless {Operation} could not reach GoCardless: {Reason}", operation, ex.GetType().Name);
-            throw new GoCardlessApiException(operation, GoCardlessFailureKind.Transport, innerException: ex);
+            throw new GoCardlessApiException(operation, GoCardlessFailureKind.Transport);
+        }
+    }
+
+    /// <summary>
+    /// Reads at most <see cref="MaxResponseBytes"/> of an answer body as text. The answer arrives with its headers read
+    /// only (see <see cref="SendAsync"/>), so the body is still on the wire when this starts: a body that announces
+    /// more than the limit is refused without a byte of it being read, and one that does not announce its length is
+    /// read in steps and abandoned as soon as it passes the limit.
+    /// </summary>
+    /// <param name="content">The body.</param>
+    /// <param name="operation">What is being done, for the error.</param>
+    /// <param name="status">The HTTP status of the answer, for the error.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The body text.</returns>
+    /// <exception cref="GoCardlessApiException">The body is longer than <see cref="MaxResponseBytes"/>.</exception>
+    private static async Task<string> ReadBoundedAsync(
+        HttpContent content, string operation, HttpStatusCode status, CancellationToken ct)
+    {
+        if (content.Headers.ContentLength > MaxResponseBytes)
+        {
+            throw new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody, status);
+        }
+
+        await using var stream = await content.ReadAsStreamAsync(ct);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[ReadChunkBytes];
+        int read;
+        while ((read = await stream.ReadAsync(chunk.AsMemory(), ct)) > 0)
+        {
+            if (buffer.Length + read > MaxResponseBytes)
+            {
+                throw new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody, status);
+            }
+
+            buffer.Write(chunk, 0, read);
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray());
+    }
+
+    /// <summary>
+    /// Refuses an answer that did not come from the host that was called. The HTTP client of the host follows redirects
+    /// on its own, and this plugin cannot switch that off, so a redirect to another host cannot be stopped before the
+    /// request is repeated there. What this check guarantees is that such an answer is never read and never believed.
+    /// An answer that does not report the address it came from is refused too: the client of the host always fills it
+    /// in, so a missing one is not an answer this plugin can vouch for.
+    /// </summary>
+    /// <param name="response">The answer.</param>
+    /// <param name="called">The address that was called.</param>
+    /// <param name="operation">What is being done, for the error.</param>
+    /// <exception cref="GoCardlessApiException">
+    /// The final address of the answer is missing, is not https, or is on another host.
+    /// </exception>
+    private void RequireCalledHost(HttpResponseMessage response, Uri called, string operation)
+    {
+        var final = response.RequestMessage?.RequestUri;
+        if (final is null
+            || final.Scheme != Uri.UriSchemeHttps
+            || !string.Equals(final.Host, called.Host, StringComparison.OrdinalIgnoreCase))
+        {
+            _logger.LogWarning("GoCardless {Operation} was answered from a host that was not called", operation);
+            throw new GoCardlessApiException(operation, GoCardlessFailureKind.RedirectedAway, response.StatusCode);
         }
     }
 

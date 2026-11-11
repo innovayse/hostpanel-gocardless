@@ -125,8 +125,8 @@ public sealed class ReleaseMetadataTests
         using var manifest = RepositoryFiles.ReadManifest();
         var lines = ReadChangelogLines();
 
-        // A manifest that keeps a placeholder version (the release workflow fills it from the tag) is checked
-        // against the newest section.
+        // A manifest that keeps a placeholder version (the release workflow fills it from the tag) is checked against
+        // the newest section.
         var version = Text(manifest, "version");
         if (version is null or "0.0.0")
         {

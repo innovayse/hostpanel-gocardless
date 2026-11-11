@@ -43,19 +43,6 @@ public sealed class GoCardlessGetStatusTests
             entry => entry.Level == LogLevel.Warning && entry.Message.Contains(text, StringComparison.Ordinal));
     }
 
-    /// <summary>Builds the interruption of a request that fails the way a given failure of the call does.</summary>
-    /// <param name="kind">The kind of failure: a timeout or a transport failure.</param>
-    /// <returns>The interruption, which throws.</returns>
-    private static Func<CancellationToken, Task> InterruptionOf(GoCardlessFailureKind kind)
-    {
-        if (kind == GoCardlessFailureKind.Timeout)
-        {
-            return _ => Task.FromException(new TaskCanceledException("the request timed out"));
-        }
-
-        return _ => Task.FromException(new HttpRequestException("the connection broke"));
-    }
-
     /// <summary>
     /// A confirmed or paid out payment is paid, with the payment id, the amount in minor units and the currency.
     /// </summary>
@@ -66,7 +53,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("paid_out")]
     public async Task GetStatusAsync_SettledPayment_ReportsPaid(string raw)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment(raw));
 
         var status = await StatusAsync(harness);
@@ -83,7 +70,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_PoundPayment_ReportsItsCurrency()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment("confirmed", "2500", "GBP"));
 
         var status = await StatusAsync(harness);
@@ -102,7 +89,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("something_new")]
     public async Task GetStatusAsync_UnsettledPayment_ReportsPending(string raw)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment(raw));
 
         var status = await StatusAsync(harness);
@@ -121,7 +108,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("customer_approval_denied")]
     public async Task GetStatusAsync_CancelledOrDeniedPayment_ReportsDeclinedWithoutWarning(string raw)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment(raw));
 
         var status = await StatusAsync(harness);
@@ -142,7 +129,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("charged_back", "ChargedBack")]
     public async Task GetStatusAsync_FailedOrChargedBackPayment_ReportsDeclinedAndWarns(string raw, string named)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment(raw));
 
         var status = await StatusAsync(harness);
@@ -164,7 +151,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("something_new")]
     public async Task GetStatusAsync_UnfinishedBillingRequest_ReportsPending(string raw)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var billingRequest = GoCardlessSamples.BillingRequest(raw, null);
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
 
@@ -179,7 +166,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_CancelledBillingRequest_ReportsDeclined()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var billingRequest = GoCardlessSamples.BillingRequest("cancelled", null);
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
 
@@ -193,7 +180,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_FulfilledWithoutPayment_ReportsPendingWithWarning()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var billingRequest = GoCardlessSamples.BillingRequest("fulfilled", null);
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
 
@@ -211,7 +198,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("cancelled")]
     public async Task GetStatusAsync_AnswerForAnotherBillingRequest_ReportsPendingWithWarning(string raw)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var answer = GoCardlessSamples.BillingRequest(raw, id: "BRQ0000OTHER");
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, answer);
 
@@ -233,7 +220,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("failed")]
     public async Task GetStatusAsync_AnswerForAnotherPayment_ReportsPendingWithWarning(string raw)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment(raw, id: "PM0000OTHER"));
 
         var status = await StatusAsync(harness);
@@ -261,7 +248,7 @@ public sealed class GoCardlessGetStatusTests
     public async Task GetStatusAsync_SettledAnswerThatDoesNotCheckOut_ReportsPendingWithWarning(
         string? amount, string? currency)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment("confirmed", amount, currency));
 
         var status = await StatusAsync(harness);
@@ -278,7 +265,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_ResourceNotFound_ReportsDeclined()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get,
             GoCardlessSamples.BillingRequestPath,
@@ -302,7 +289,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData("{\"error\":{\"type\":\"gocardless\",\"errors\":[{\"reason\":\"resource_not_found\"}]}}")]
     public async Task GetStatusAsync_BareNotFound_RaisesInsteadOfDeclining(string body)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.NotFound, body);
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
@@ -320,7 +307,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_MissingPaymentOfKnownBillingRequest_Raises()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var billingRequest = GoCardlessSamples.BillingRequest("fulfilled");
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
         harness.Handler.Reply(
@@ -346,7 +333,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     public async Task GetStatusAsync_RefusalOrOutage_RaisesInsteadOfDeclining(HttpStatusCode status)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var refusal = GoCardlessSamples.Error("invalid_api_usage", "refused");
         harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, status, refusal);
 
@@ -360,7 +347,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_UnexpectedJson_RaisesUnreadableBody()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, "{\"unexpected\":{}}");
 
@@ -382,13 +369,15 @@ public sealed class GoCardlessGetStatusTests
     public async Task GetStatusAsync_TimeoutOrTransportFailure_RaisesInsteadOfDeclining(string kind)
     {
         var expected = Enum.Parse<GoCardlessFailureKind>(kind);
-        var harness = new GatewayHarness();
-        harness.Handler.Interrupt(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, InterruptionOf(expected));
+        using var harness = new GatewayHarness();
+        harness.Handler.Interrupt(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, FakeInterruptions.Of(expected));
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
 
         Assert.Equal(expected, ex.Kind);
         Assert.Single(harness.Handler.Requests);
+        Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -400,7 +389,7 @@ public sealed class GoCardlessGetStatusTests
     public async Task GetStatusAsync_NoAnswerForThirtySeconds_RaisesTimeoutInsteadOfDeclining()
     {
         var time = new FakeTimeProvider();
-        var harness = new GatewayHarness(time: time);
+        using var harness = new GatewayHarness(time: time);
         harness.Handler.Interrupt(
             HttpMethod.Get, GoCardlessSamples.BillingRequestPath, ct => Task.Delay(Timeout.InfiniteTimeSpan, ct));
         var pending = StatusAsync(harness);
@@ -416,7 +405,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_BlankId_RefusesBeforeAnyCall()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
 
         await Assert.ThrowsAsync<ArgumentException>(() => harness.Gateway.GetStatusAsync(" ", CancellationToken.None));
 
@@ -438,7 +427,7 @@ public sealed class GoCardlessGetStatusTests
     public async Task GetStatusAsync_BillingRequestInTheOtherMode_RaisesModeMismatch(
         string mode, string modeToken, string otherToken, string otherMode)
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode });
+        using var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode });
         harness.Handler.Reply(
             HttpMethod.Get,
             GoCardlessSamples.BillingRequestPath,
@@ -471,7 +460,7 @@ public sealed class GoCardlessGetStatusTests
     [InlineData(HttpStatusCode.ServiceUnavailable)]
     public async Task GetStatusAsync_OtherModeLookupRefused_Raises(HttpStatusCode status)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get,
             GoCardlessSamples.BillingRequestPath,
@@ -502,7 +491,7 @@ public sealed class GoCardlessGetStatusTests
     public async Task GetStatusAsync_OtherModeLookupTimeoutOrTransportFailure_Raises(string kind)
     {
         var expected = Enum.Parse<GoCardlessFailureKind>(kind);
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get,
             GoCardlessSamples.BillingRequestPath,
@@ -510,7 +499,10 @@ public sealed class GoCardlessGetStatusTests
             GoCardlessSamples.ResourceNotFoundError,
             GatewayHarness.SandboxToken);
         harness.Handler.Interrupt(
-            HttpMethod.Get, GoCardlessSamples.BillingRequestPath, InterruptionOf(expected), GatewayHarness.LiveToken);
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            FakeInterruptions.Of(expected),
+            GatewayHarness.LiveToken);
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
 
@@ -523,7 +515,7 @@ public sealed class GoCardlessGetStatusTests
     [Fact]
     public async Task GetStatusAsync_OtherModeBareNotFound_Raises()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get,
             GoCardlessSamples.BillingRequestPath,
@@ -554,7 +546,7 @@ public sealed class GoCardlessGetStatusTests
     public async Task GetStatusAsync_UnknownInEveryMode_ReportsDeclined(bool otherTokenIsSaved)
     {
         var liveToken = otherTokenIsSaved ? GatewayHarness.LiveToken : null;
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.LiveAccessToken] = liveToken });
         harness.Handler.Reply(
             HttpMethod.Get,

@@ -86,9 +86,12 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <exception cref="ArgumentOutOfRangeException">
     /// The amount is zero, negative or does not fit the 32-bit integer GoCardless takes.
     /// </exception>
+    /// <exception cref="GoCardlessRejectedException">
+    /// GoCardless named a payer address that is not its own hosted page, which is never followed.
+    /// </exception>
     /// <exception cref="Exception">
-    /// A failure of the GoCardless call: GoCardless refused it, could not be reached, or named a payer address that is
-    /// not its own hosted page, which is never followed.
+    /// A failure of the GoCardless call: GoCardless refused it, answered unreadably or from another address, or could
+    /// not be reached in time.
     /// </exception>
     public async Task<PaymentSession> CreatePaymentAsync(PaymentInstruction instruction, CancellationToken ct)
     {
@@ -125,7 +128,7 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
         // The payer is sent to whatever address GoCardless names, so only a hosted page of this environment passes.
         if (!GoCardlessHosts.IsHostedPageUrl(mode, hostedPage))
         {
-            throw new GoCardlessApiException(GoCardlessOperations.CreateFlow, GoCardlessFailureKind.ForeignHost);
+            throw new GoCardlessRejectedException(GoCardlessRejection.ForeignHostedPage);
         }
 
         return new PaymentSession(billingRequest.Id, hostedPage);
@@ -191,9 +194,14 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// does not settle in, reports no readable refunded total, or the refund total already reached cannot be attributed
     /// to this refund, so nothing is sent.
     /// </exception>
+    /// <exception cref="GoCardlessRejectedException">
+    /// The refund did not happen (it was cancelled, bounced, returned or is in a status this plugin does not know), so
+    /// it is never reported as done.
+    /// </exception>
     /// <exception cref="Exception">
-    /// A failure of the GoCardless call: GoCardless refused the refund or could not be reached, or the refund did not
-    /// happen, so it is never reported as done.
+    /// A failure of the GoCardless call: GoCardless refused the refund, or could not be reached in time. A refund
+    /// request that timed out may still have been made, so it is raised, and the host's retry finds it through the
+    /// refunded total.
     /// </exception>
     public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
@@ -219,8 +227,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
             ?? throw new InvalidOperationException(
                 "GoCardless: the refunded total of the payment cannot be read, so nothing is refunded.");
 
-        // GoCardless reports a total, not a per-refund record: a total that reaches the earlier total plus this
-        // amount means the refund landed.
+        // GoCardless reports a total, not a per-refund record: a total that reaches the earlier total plus this amount
+        // means the refund landed.
         if (refunded >= instruction.AlreadyRefundedMinor + instruction.AmountMinor)
         {
             return await FindEarlierRefundAsync(client, paymentId, instruction.RefundId, ct);
@@ -240,7 +248,7 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
         if (string.IsNullOrEmpty(refund.Id) || !IsAccepted(status))
         {
             Logger.LogWarning("GoCardless refund of payment {PaymentId} ended with status {Status}", paymentId, status);
-            throw new GoCardlessApiException(GoCardlessOperations.CreateRefund, GoCardlessFailureKind.RefundNotDone);
+            throw new GoCardlessRejectedException(GoCardlessRejection.RefundNotDone);
         }
 
         return refund.Id;
@@ -251,12 +259,21 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <returns>
     /// <see langword="false"/> for a cancelled, bounced, returned or unknown status, which is never reported as done.
     /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="status"/> is not a defined status.</exception>
     private static bool IsAccepted(GoCardlessRefundStatus status)
     {
-        return status is GoCardlessRefundStatus.Created
-            or GoCardlessRefundStatus.PendingSubmission
-            or GoCardlessRefundStatus.Submitted
-            or GoCardlessRefundStatus.Paid;
+        return status switch
+        {
+            GoCardlessRefundStatus.Created => true,
+            GoCardlessRefundStatus.PendingSubmission => true,
+            GoCardlessRefundStatus.Submitted => true,
+            GoCardlessRefundStatus.Paid => true,
+            GoCardlessRefundStatus.Unknown => false,
+            GoCardlessRefundStatus.Cancelled => false,
+            GoCardlessRefundStatus.Bounced => false,
+            GoCardlessRefundStatus.FundsReturned => false,
+            _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Unknown refund status."),
+        };
     }
 
     /// <summary>Looks for the refund already made under the host's refund id, which is the answer of a retry.</summary>
@@ -319,8 +336,13 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, billingRequest.Status);
             case GoCardlessBillingRequestStatus.Fulfilled:
                 break;
-            default:
+            case GoCardlessBillingRequestStatus.Unknown:
+            case GoCardlessBillingRequestStatus.Pending:
+            case GoCardlessBillingRequestStatus.ReadyToFulfil:
+            case GoCardlessBillingRequestStatus.Fulfilling:
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, billingRequest.Status);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(billingRequest), "Unknown billing request status.");
         }
 
         if (string.IsNullOrEmpty(billingRequest.PaymentId))
@@ -400,7 +422,7 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     private async Task ThrowWhenInTheOtherModeAsync(string billingRequestId, CancellationToken ct)
     {
         var mode = ConfiguredMode();
-        var other = mode == GoCardlessMode.Sandbox ? GoCardlessMode.Live : GoCardlessMode.Sandbox;
+        var other = OtherMode(mode);
         if (!HasUsableAccessToken(other))
         {
             return;
@@ -446,8 +468,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
         var token = ConfiguredAccessToken(mode)
             ?? throw new InvalidOperationException($"GoCardless: '{settingKey}' setting is required.");
 
-        // A live token in sandbox mode (or the reverse) is refused before any call; the message names the
-        // setting, never the token.
+        // A live token in sandbox mode (or the reverse) is refused before any call; the message names the setting,
+        // never the token.
         if (!GoCardlessAccessTokens.Matches(mode, token))
         {
             throw new InvalidOperationException(
@@ -478,19 +500,43 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <summary>Gets the setting key that holds the access token of a mode.</summary>
     /// <param name="mode">The mode.</param>
     /// <returns>The setting key.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
     private static string AccessTokenSetting(GoCardlessMode mode)
     {
-        return mode == GoCardlessMode.Sandbox
-            ? GoCardlessConfigKeys.SandboxAccessToken
-            : GoCardlessConfigKeys.LiveAccessToken;
+        return mode switch
+        {
+            GoCardlessMode.Sandbox => GoCardlessConfigKeys.SandboxAccessToken,
+            GoCardlessMode.Live => GoCardlessConfigKeys.LiveAccessToken,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown GoCardless mode."),
+        };
     }
 
     /// <summary>Gets the name of a mode as the <c>mode</c> setting writes it.</summary>
     /// <param name="mode">The mode.</param>
     /// <returns>The name.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
     private static string ModeName(GoCardlessMode mode)
     {
-        return mode == GoCardlessMode.Sandbox ? SandboxModeName : LiveModeName;
+        return mode switch
+        {
+            GoCardlessMode.Sandbox => SandboxModeName,
+            GoCardlessMode.Live => LiveModeName,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown GoCardless mode."),
+        };
+    }
+
+    /// <summary>Gets the mode that is not the given one.</summary>
+    /// <param name="mode">The mode.</param>
+    /// <returns>The other mode.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
+    private static GoCardlessMode OtherMode(GoCardlessMode mode)
+    {
+        return mode switch
+        {
+            GoCardlessMode.Sandbox => GoCardlessMode.Live,
+            GoCardlessMode.Live => GoCardlessMode.Sandbox,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown GoCardless mode."),
+        };
     }
 
     /// <summary>

@@ -66,6 +66,14 @@ GoCardless can still report `failed` for a payment it confirmed, when a bank sen
 - A refund made in the GoCardless dashboard raises `amount_refunded` too. A host refund made after it can look like a retry of a refund that never happened, and then throws and sends nothing instead of paying twice; the administrator reconciles it by hand.
 - A refund GoCardless reports as `cancelled`, `bounced`, `funds_returned` or in an unknown status is raised, never reported as done.
 - The overload of `RefundAsync` without a refund id throws `NotSupportedException`: the host calls the one with the refund id, and a repeat without an id could not be told from a new refund.
+- A refund request that times out or cannot reach GoCardless is raised, never reported as done, although GoCardless may have made the refund. The host's retry then finds it: the refunded total already reaches the amount, and the refund is looked up by the host's refund id.
+
+## Calls to GoCardless
+
+- **Timeout.** One call may take 30 seconds. After that it is raised as a timeout, which is never read as a state: a status read is asked again by the host, and a refund is a retry as described above.
+- **Size.** An answer is read only up to 1 MiB (1,048,576 bytes), for a success and for a failure alike. The headers are read first. An answer that announces more is refused without reading its body, and one that does not announce its length is read in steps and abandoned as soon as it passes the limit. Either way the call is raised as an unreadable body.
+- **Redirects.** The HTTP client of the host follows redirects on its own and this plugin cannot switch that off, so a redirect cannot be stopped before the request is repeated at the new address. What the plugin guarantees is that the final answer must come from the host that was called, over `https`; an answer from any other host, or one that does not say where it came from, is never read and is raised as redirected away.
+- **What a failure shows.** A failure carries the operation, its kind, the HTTP status and the error type and reason codes when they have the shape of a code, and nothing else: no inner exception, no response body, no token. A timeout and a connection failure are logged with the exception type only.
 
 ## Settings
 

@@ -29,6 +29,17 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
     }
 
     /// <summary>
+    /// Sets up a route with a reply that is more than a status and a body, such as one from another host.
+    /// </summary>
+    /// <param name="method">The HTTP method of the route.</param>
+    /// <param name="path">The absolute path of the route, without the query.</param>
+    /// <param name="reply">The reply.</param>
+    public void ReplyWith(HttpMethod method, string path, FakeReply reply)
+    {
+        Enqueue(method, path, null, reply);
+    }
+
+    /// <summary>
     /// Sets up a route whose request is interrupted before it is answered: it fails or waits, as the interruption says.
     /// </summary>
     /// <param name="method">The HTTP method of the route.</param>
@@ -112,9 +123,17 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             await reply.Interruption(cancellationToken);
         }
 
+        HttpContent content = reply.AnnouncesLength
+            ? new StringContent(reply.Body, Encoding.UTF8, "application/json")
+            : new UnsizedContent(reply.Body);
         return new HttpResponseMessage(reply.Status)
         {
-            Content = new StringContent(reply.Body, Encoding.UTF8, "application/json"),
+            Content = content,
+
+            // The client of the host fills in the request an answer belongs to; a fake has to do the same.
+            RequestMessage = reply.KnowsItsRequest
+                ? new HttpRequestMessage(request.Method, reply.FinalUri ?? uri)
+                : null,
         };
     }
 }

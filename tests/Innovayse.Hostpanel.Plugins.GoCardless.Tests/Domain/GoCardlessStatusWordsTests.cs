@@ -73,7 +73,9 @@ public sealed class GoCardlessStatusWordsTests
     [MemberData(nameof(PaymentRows))]
     public void Parse_PaymentStatusWord_ReadsItsMember(string member, string word)
     {
-        AssertReads(GoCardlessPaymentStatus.Unknown, member, word);
+        Assert.Equal(
+            Enum.Parse<GoCardlessPaymentStatus>(member),
+            GoCardlessStatusWords.Parse(word, GoCardlessPaymentStatus.Unknown));
     }
 
     /// <summary>Every billing request status member reads from its pinned word.</summary>
@@ -83,7 +85,9 @@ public sealed class GoCardlessStatusWordsTests
     [MemberData(nameof(BillingRequestRows))]
     public void Parse_BillingRequestStatusWord_ReadsItsMember(string member, string word)
     {
-        AssertReads(GoCardlessBillingRequestStatus.Unknown, member, word);
+        Assert.Equal(
+            Enum.Parse<GoCardlessBillingRequestStatus>(member),
+            GoCardlessStatusWords.Parse(word, GoCardlessBillingRequestStatus.Unknown));
     }
 
     /// <summary>Every refund status member reads from its pinned word.</summary>
@@ -93,7 +97,9 @@ public sealed class GoCardlessStatusWordsTests
     [MemberData(nameof(RefundRows))]
     public void Parse_RefundStatusWord_ReadsItsMember(string member, string word)
     {
-        AssertReads(GoCardlessRefundStatus.Unknown, member, word);
+        Assert.Equal(
+            Enum.Parse<GoCardlessRefundStatus>(member),
+            GoCardlessStatusWords.Parse(word, GoCardlessRefundStatus.Unknown));
     }
 
     /// <summary>
@@ -153,16 +159,5 @@ public sealed class GoCardlessStatusWordsTests
         return Enum.GetValues<TEnum>()
             .Where(member => member.ToString() != "Unknown")
             .Select(member => new object[] { member.ToString(), words[member] });
-    }
-
-    /// <summary>Asserts that a word reads into the named member of an enum.</summary>
-    /// <typeparam name="TEnum">The status enum.</typeparam>
-    /// <param name="unknown">The member to answer for a word that is not understood.</param>
-    /// <param name="member">The name of the member the word stands for.</param>
-    /// <param name="word">The word GoCardless sends.</param>
-    private static void AssertReads<TEnum>(TEnum unknown, string member, string word)
-        where TEnum : struct, Enum
-    {
-        Assert.Equal(Enum.Parse<TEnum>(member), GoCardlessStatusWords.Parse(word, unknown));
     }
 }

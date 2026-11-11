@@ -44,7 +44,8 @@ public sealed class GoCardlessConfigurationTests
     public async Task GetStatusAsync_ModeSetting_ChoosesTheTokenAndTheHost(
         string? mode, string expectedToken, string expectedHost)
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode });
         GivenAPendingBillingRequest(harness);
 
         await StatusAsync(harness);
@@ -63,7 +64,7 @@ public sealed class GoCardlessConfigurationTests
     [Fact]
     public async Task GetStatusAsync_UnknownMode_RefusesBeforeAnyCall()
     {
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = "production" });
 
         await Assert.ThrowsAsync<InvalidOperationException>(() => StatusAsync(harness));
@@ -81,7 +82,7 @@ public sealed class GoCardlessConfigurationTests
     public async Task GetStatusAsync_MissingTokenOfTheActiveMode_RefusesBeforeAnyCall(string mode, string missingToken)
     {
         var settings = new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode, [missingToken] = null };
-        var harness = new GatewayHarness(settings);
+        using var harness = new GatewayHarness(settings);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => StatusAsync(harness));
 
@@ -94,7 +95,7 @@ public sealed class GoCardlessConfigurationTests
     [Fact]
     public async Task GetStatusAsync_MissingTokenOfTheOtherMode_StillWorks()
     {
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.LiveAccessToken] = null });
         GivenAPendingBillingRequest(harness);
 
@@ -117,7 +118,7 @@ public sealed class GoCardlessConfigurationTests
     public async Task GetStatusAsync_TokenOfTheOtherKind_RefusesBeforeAnyCall(
         string mode, string setting, string wrongToken)
     {
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode, [setting] = wrongToken });
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => StatusAsync(harness));
@@ -134,7 +135,7 @@ public sealed class GoCardlessConfigurationTests
     [Fact]
     public async Task GetStatusAsync_NotFound_NeverSendsATokenToTheOtherHost()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         harness.Handler.Reply(
             HttpMethod.Get,
             GoCardlessSamples.BillingRequestPath,
@@ -164,7 +165,7 @@ public sealed class GoCardlessConfigurationTests
     public async Task GetStatusAsync_PaddedToken_SendsItTrimmed()
     {
         var padded = "  " + GatewayHarness.SandboxToken + "\n";
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.SandboxAccessToken] = padded });
         GivenAPendingBillingRequest(harness);
 
@@ -183,7 +184,8 @@ public sealed class GoCardlessConfigurationTests
     [InlineData(null, "978")]
     public void CurrencyCode_CurrencySetting_FollowsIt(string? alpha, string numeric)
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = alpha });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = alpha });
 
         Assert.Equal(numeric, harness.Gateway.CurrencyCode);
     }
@@ -194,7 +196,8 @@ public sealed class GoCardlessConfigurationTests
     [Fact]
     public void AcceptsCurrency_ConfiguredCurrency_IsTheOnlyOneAccepted()
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = "GBP" });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = "GBP" });
         IPaymentPlugin plugin = harness.Gateway;
 
         Assert.True(plugin.AcceptsCurrency("826"));
@@ -205,7 +208,8 @@ public sealed class GoCardlessConfigurationTests
     [Fact]
     public void CurrencyCode_UnsupportedCurrency_Refuses()
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = "USD" });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = "USD" });
 
         Assert.Throws<InvalidOperationException>(() => harness.Gateway.CurrencyCode);
     }
@@ -216,7 +220,7 @@ public sealed class GoCardlessConfigurationTests
     [Fact]
     public void Constructor_ClientFactory_IsAskedForTheClientOfThePlugin()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
 
         Assert.Equal(new[] { "gocardless" }, harness.Factory.RequestedNames);
     }

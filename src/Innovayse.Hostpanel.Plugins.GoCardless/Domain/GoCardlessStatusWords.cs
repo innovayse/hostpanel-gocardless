@@ -1,79 +1,95 @@
-using System.Text;
+using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 
 /// <summary>
 /// Reads GoCardless's lower-case, underscore separated status words into this plugin's enums. A word is understood only
-/// when it is exactly the snake case spelling of a member of the enum, so nothing else is ever read as a status.
+/// when it is exactly one of the words written out below, so nothing else is ever read as a status, and renaming a
+/// member of an enum cannot change the word it stands for.
 /// </summary>
 internal static class GoCardlessStatusWords
 {
-    /// <summary>The name of the member every status enum uses for a word it does not understand.</summary>
-    private const string UnknownMember = "Unknown";
+    /// <summary>
+    /// The member of each payment status for the exact word GoCardless sends; <c>Unknown</c> has no word.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, GoCardlessPaymentStatus> PaymentWords =
+        new Dictionary<string, GoCardlessPaymentStatus>(StringComparer.Ordinal)
+        {
+            ["pending_customer_approval"] = GoCardlessPaymentStatus.PendingCustomerApproval,
+            ["pending_submission"] = GoCardlessPaymentStatus.PendingSubmission,
+            ["submitted"] = GoCardlessPaymentStatus.Submitted,
+            ["confirmed"] = GoCardlessPaymentStatus.Confirmed,
+            ["paid_out"] = GoCardlessPaymentStatus.PaidOut,
+            ["cancelled"] = GoCardlessPaymentStatus.Cancelled,
+            ["customer_approval_denied"] = GoCardlessPaymentStatus.CustomerApprovalDenied,
+            ["failed"] = GoCardlessPaymentStatus.Failed,
+            ["charged_back"] = GoCardlessPaymentStatus.ChargedBack,
+        };
 
-    /// <summary>The separator GoCardless puts between the words of a status.</summary>
-    private const char WordSeparator = '_';
+    /// <summary>The member of each billing request status for the exact word GoCardless sends.</summary>
+    private static readonly IReadOnlyDictionary<string, GoCardlessBillingRequestStatus> BillingRequestWords =
+        new Dictionary<string, GoCardlessBillingRequestStatus>(StringComparer.Ordinal)
+        {
+            ["pending"] = GoCardlessBillingRequestStatus.Pending,
+            ["ready_to_fulfil"] = GoCardlessBillingRequestStatus.ReadyToFulfil,
+            ["fulfilling"] = GoCardlessBillingRequestStatus.Fulfilling,
+            ["fulfilled"] = GoCardlessBillingRequestStatus.Fulfilled,
+            ["cancelled"] = GoCardlessBillingRequestStatus.Cancelled,
+        };
+
+    /// <summary>The member of each refund status for the exact word GoCardless sends.</summary>
+    private static readonly IReadOnlyDictionary<string, GoCardlessRefundStatus> RefundWords =
+        new Dictionary<string, GoCardlessRefundStatus>(StringComparer.Ordinal)
+        {
+            ["created"] = GoCardlessRefundStatus.Created,
+            ["pending_submission"] = GoCardlessRefundStatus.PendingSubmission,
+            ["submitted"] = GoCardlessRefundStatus.Submitted,
+            ["paid"] = GoCardlessRefundStatus.Paid,
+            ["cancelled"] = GoCardlessRefundStatus.Cancelled,
+            ["bounced"] = GoCardlessRefundStatus.Bounced,
+            ["funds_returned"] = GoCardlessRefundStatus.FundsReturned,
+        };
 
     /// <summary>
-    /// Reads a status word such as <c>paid_out</c> into the enum member named <c>PaidOut</c>. The word must match the
-    /// spelling exactly: a word with a different case, with spaces around it, with a sign, a number, or several words
-    /// in a list is not understood and answers <paramref name="unknown"/>, so a status GoCardless adds later never
-    /// throws and never counts as success.
+    /// Reads a payment status word such as <c>paid_out</c>. The word must match exactly: a word with a different case,
+    /// with spaces around it, with a sign, a number, or several words in a list is not understood and answers
+    /// <paramref name="unknown"/>, so a status GoCardless adds later never throws and never counts as success.
     /// </summary>
-    /// <typeparam name="TEnum">The status enum.</typeparam>
     /// <param name="raw">The status word as GoCardless sent it; may be <see langword="null"/>.</param>
     /// <param name="unknown">The member to answer for a word that is not understood.</param>
     /// <returns>The member that names the word, or <paramref name="unknown"/>.</returns>
-    public static TEnum Parse<TEnum>(string? raw, TEnum unknown)
-        where TEnum : struct, Enum
+    public static GoCardlessPaymentStatus Parse(string? raw, GoCardlessPaymentStatus unknown)
     {
-        return raw is not null && Words<TEnum>.ByWord.TryGetValue(raw, out var value) ? value : unknown;
+        return Read(PaymentWords, raw, unknown);
     }
 
-    /// <summary>
-    /// Writes a member name in the snake case GoCardless uses, for example <c>PaidOut</c> as <c>paid_out</c>.
-    /// </summary>
-    /// <param name="memberName">The member name in Pascal case.</param>
-    /// <returns>The status word.</returns>
-    private static string ToWord(string memberName)
+    /// <summary>Reads a billing request status word, by the same exact match as a payment status word.</summary>
+    /// <param name="raw">The status word as GoCardless sent it; may be <see langword="null"/>.</param>
+    /// <param name="unknown">The member to answer for a word that is not understood.</param>
+    /// <returns>The member that names the word, or <paramref name="unknown"/>.</returns>
+    public static GoCardlessBillingRequestStatus Parse(string? raw, GoCardlessBillingRequestStatus unknown)
     {
-        var word = new StringBuilder(memberName.Length + 4);
-        for (var i = 0; i < memberName.Length; i++)
-        {
-            if (char.IsUpper(memberName[i]) && i > 0)
-            {
-                word.Append(WordSeparator);
-            }
-
-            word.Append(char.ToLowerInvariant(memberName[i]));
-        }
-
-        return word.ToString();
+        return Read(BillingRequestWords, raw, unknown);
     }
 
-    /// <summary>The words of one enum, built once from its members.</summary>
+    /// <summary>Reads a refund status word, by the same exact match as a payment status word.</summary>
+    /// <param name="raw">The status word as GoCardless sent it; may be <see langword="null"/>.</param>
+    /// <param name="unknown">The member to answer for a word that is not understood.</param>
+    /// <returns>The member that names the word, or <paramref name="unknown"/>.</returns>
+    public static GoCardlessRefundStatus Parse(string? raw, GoCardlessRefundStatus unknown)
+    {
+        return Read(RefundWords, raw, unknown);
+    }
+
+    /// <summary>Looks a word up in the table of one enum.</summary>
     /// <typeparam name="TEnum">The status enum.</typeparam>
-    private static class Words<TEnum>
+    /// <param name="words">The words of the enum.</param>
+    /// <param name="raw">The status word as GoCardless sent it; may be <see langword="null"/>.</param>
+    /// <param name="unknown">The member to answer for a word that is not in the table.</param>
+    /// <returns>The member the table names for the word, or <paramref name="unknown"/>.</returns>
+    private static TEnum Read<TEnum>(IReadOnlyDictionary<string, TEnum> words, string? raw, TEnum unknown)
         where TEnum : struct, Enum
     {
-        /// <summary>The member each exact word stands for; the <c>Unknown</c> member has no word.</summary>
-        public static readonly IReadOnlyDictionary<string, TEnum> ByWord = Build();
-
-        /// <summary>Builds the dictionary from the members of the enum.</summary>
-        /// <returns>The members by their snake case word.</returns>
-        private static Dictionary<string, TEnum> Build()
-        {
-            var words = new Dictionary<string, TEnum>(StringComparer.Ordinal);
-            foreach (var member in Enum.GetValues<TEnum>())
-            {
-                var name = member.ToString();
-                if (name != UnknownMember)
-                {
-                    words[ToWord(name)] = member;
-                }
-            }
-
-            return words;
-        }
+        return raw is not null && words.TryGetValue(raw, out var value) ? value : unknown;
     }
 }

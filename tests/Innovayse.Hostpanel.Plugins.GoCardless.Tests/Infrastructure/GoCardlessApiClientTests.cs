@@ -382,18 +382,18 @@ public sealed class GoCardlessApiClientTests
     [Fact]
     public async Task GetBillingRequestAsync_BrokenConnection_RaisesTransportAndWarns()
     {
-        var handler = new FaultingHttpMessageHandler(_ => new HttpRequestException("SECRET-CONNECTION-DETAIL"));
+        var handler = new FaultingHttpMessageHandler(_ => new HttpRequestException(FakeInterruptions.ConnectionDetail));
         var logger = new RecordingLogger<GoCardlessApiClient>();
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
             () => GetSampleAsync(CreateClient(handler, logger: logger)));
 
         Assert.Equal(GoCardlessFailureKind.Transport, ex.Kind);
-        Assert.IsType<HttpRequestException>(ex.InnerException);
         var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Contains(nameof(HttpRequestException), warning.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("SECRET-CONNECTION-DETAIL", warning.Message, StringComparison.Ordinal);
-        Assert.DoesNotContain("SECRET-CONNECTION-DETAIL", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, warning.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -415,11 +415,15 @@ public sealed class GoCardlessApiClientTests
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => pending);
         Assert.Equal(GoCardlessFailureKind.Timeout, ex.Kind);
+        Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
         var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
         Assert.Contains("timed out", warning.Message, StringComparison.Ordinal);
     }
 
-    /// <summary>A call that has waited less than thirty seconds on the client's clock is still waiting.</summary>
+    /// <summary>
+    /// A call that has waited less than thirty seconds on the client's clock is still waiting, and one more second
+    /// makes it a timeout.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
     public async Task GetBillingRequestAsync_NoAnswerYetBeforeThirtySeconds_KeepsWaiting()
@@ -428,15 +432,14 @@ public sealed class GoCardlessApiClientTests
         handler.Interrupt(
             HttpMethod.Get, GoCardlessSamples.BillingRequestPath, ct => Task.Delay(Timeout.InfiniteTimeSpan, ct));
         var time = new FakeTimeProvider();
-        using var cancelled = new CancellationTokenSource();
-        var pending = CreateClient(handler, time: time).GetBillingRequestAsync(
-            GoCardlessSamples.BillingRequestId, cancelled.Token);
+        var pending = GetSampleAsync(CreateClient(handler, time: time));
 
         time.Advance(TimeSpan.FromSeconds(29));
 
         Assert.False(pending.IsCompleted);
-        await cancelled.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => pending);
+        Assert.Equal(GoCardlessFailureKind.Timeout, ex.Kind);
     }
 
     /// <summary>
@@ -456,6 +459,103 @@ public sealed class GoCardlessApiClientTests
                 GoCardlessSamples.BillingRequestId, cancelled.Token));
 
         Assert.Empty(logger.Entries);
+    }
+
+    /// <summary>
+    /// An answer longer than the limit is refused whatever its status and whether or not it announces its length. The
+    /// body is otherwise a good billing request, so only its size can make the client refuse it.
+    /// </summary>
+    /// <param name="status">The HTTP status of the oversized answer.</param>
+    /// <param name="announcesLength">Whether the answer announces the length of its body.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.OK, true)]
+    [InlineData(HttpStatusCode.OK, false)]
+    [InlineData(HttpStatusCode.InternalServerError, true)]
+    [InlineData(HttpStatusCode.InternalServerError, false)]
+    public async Task GetBillingRequestAsync_AnswerOverTheLimit_RaisesUnreadableBody(
+        HttpStatusCode status, bool announcesLength)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var body = GoCardlessSamples.PadTo(
+            GoCardlessSamples.BillingRequest("pending"), GoCardlessApiClient.MaxResponseBytes + 1);
+        handler.ReplyWith(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            new FakeReply(status, body, AnnouncesLength: announcesLength));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => GetSampleAsync(CreateClient(handler)));
+
+        Assert.Equal(GoCardlessFailureKind.UnreadableBody, ex.Kind);
+        Assert.Equal(status, ex.HttpStatus);
+    }
+
+    /// <summary>An answer exactly as long as the limit is still read, whether or not it announces its length.</summary>
+    /// <param name="announcesLength">Whether the answer announces the length of its body.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetBillingRequestAsync_AnswerAtTheLimit_IsRead(bool announcesLength)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var body = GoCardlessSamples.PadTo(
+            GoCardlessSamples.BillingRequest("pending"), GoCardlessApiClient.MaxResponseBytes);
+        Assert.Equal(GoCardlessApiClient.MaxResponseBytes, body.Length);
+        handler.ReplyWith(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            new FakeReply(HttpStatusCode.OK, body, AnnouncesLength: announcesLength));
+
+        var billingRequest = await GetSampleAsync(CreateClient(handler));
+
+        Assert.Equal(GoCardlessSamples.BillingRequestId, billingRequest.Id);
+    }
+
+    /// <summary>
+    /// An answer that says it came from another host, as after a redirect, or over plain http, is never read or
+    /// believed, though its body is a good billing request.
+    /// </summary>
+    /// <param name="finalAddress">The address the answer says it came from.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData("https://evil.example.test/billing_requests/BRQ0000SYNTHETIC1")]
+    [InlineData("https://api-sandbox.gocardless.com.evil.example.test/billing_requests/BRQ0000SYNTHETIC1")]
+    [InlineData("https://api.gocardless.com/billing_requests/BRQ0000SYNTHETIC1")]
+    [InlineData("http://api-sandbox.gocardless.com/billing_requests/BRQ0000SYNTHETIC1")]
+    public async Task GetBillingRequestAsync_AnswerFromAnotherAddress_RaisesRedirectedAway(string finalAddress)
+    {
+        var handler = new FakeHttpMessageHandler();
+        var logger = new RecordingLogger<GoCardlessApiClient>();
+        handler.ReplyWith(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            new FakeReply(
+                HttpStatusCode.OK, GoCardlessSamples.BillingRequest("pending"), FinalUri: new Uri(finalAddress)));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => GetSampleAsync(CreateClient(handler, logger: logger)));
+
+        Assert.Equal(GoCardlessFailureKind.RedirectedAway, ex.Kind);
+        Assert.Equal(HttpStatusCode.OK, ex.HttpStatus);
+        Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
+        Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
+    }
+
+    /// <summary>An answer that does not say which request it answers cannot be vouched for, so it is refused.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetBillingRequestAsync_AnswerWithoutItsRequest_RaisesRedirectedAway()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.ReplyWith(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            new FakeReply(HttpStatusCode.OK, GoCardlessSamples.BillingRequest("pending"), KnowsItsRequest: false));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => GetSampleAsync(CreateClient(handler)));
+
+        Assert.Equal(GoCardlessFailureKind.RedirectedAway, ex.Kind);
     }
 
     /// <summary>A client cannot be built without a token.</summary>

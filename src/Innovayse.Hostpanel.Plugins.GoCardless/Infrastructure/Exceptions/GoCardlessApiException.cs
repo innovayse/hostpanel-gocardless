@@ -4,10 +4,11 @@ using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
 
 /// <summary>
-/// A call to GoCardless failed: GoCardless refused it, answered with something unreadable, did not answer, or answered
-/// something the plugin will not act on. The message names the operation, the kind of failure, the HTTP status and
-/// GoCardless's error type and reason codes, and nothing else: no free text from the response, no credential and no
-/// payer data, whatever the response held.
+/// A call to GoCardless failed: GoCardless refused it, answered with something unreadable or from another address, or
+/// did not answer. The message names the operation, the kind of failure, the HTTP status and GoCardless's error type
+/// and reason codes, and nothing else: no free text from the response, no credential and no payer data, whatever the
+/// response held. It carries no inner exception either, because the message of a network exception can name an address
+/// or part of a request, so a timeout and a transport failure end here.
 /// </summary>
 internal sealed class GoCardlessApiException : Exception
 {
@@ -25,16 +26,14 @@ internal sealed class GoCardlessApiException : Exception
     /// The id GoCardless names as the resource an earlier call with the same idempotency key created, or
     /// <see langword="null"/>.
     /// </param>
-    /// <param name="innerException">The exception that caused the failure, if any.</param>
     public GoCardlessApiException(
         string operation,
         GoCardlessFailureKind kind,
         HttpStatusCode? httpStatus = null,
         string? errorType = null,
         string? reason = null,
-        string? conflictingResourceId = null,
-        Exception? innerException = null)
-        : base(BuildMessage(operation, kind, httpStatus, errorType, reason), innerException)
+        string? conflictingResourceId = null)
+        : base(BuildMessage(operation, kind, httpStatus, errorType, reason))
     {
         Kind = kind;
         HttpStatus = httpStatus;

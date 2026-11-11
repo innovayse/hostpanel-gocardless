@@ -27,6 +27,7 @@ internal static class GoCardlessPaymentStatusMapper
     /// <returns>
     /// The mapped status, with the payment id as transaction id and the amount and currency when paid.
     /// </returns>
+    /// <exception cref="ArgumentOutOfRangeException">The parsed status is not a defined member.</exception>
     public static GatewayPaymentStatus Map(GoCardlessPayment payment, string requestedId, ILogger logger)
     {
         var status = GoCardlessStatusWords.Parse(payment.Status, GoCardlessPaymentStatus.Unknown);
@@ -55,8 +56,13 @@ internal static class GoCardlessPaymentStatusMapper
             case GoCardlessPaymentStatus.Cancelled:
             case GoCardlessPaymentStatus.CustomerApprovalDenied:
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, payment.Status);
-            default:
+            case GoCardlessPaymentStatus.Unknown:
+            case GoCardlessPaymentStatus.PendingCustomerApproval:
+            case GoCardlessPaymentStatus.PendingSubmission:
+            case GoCardlessPaymentStatus.Submitted:
                 return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, payment.Status);
+            default:
+                throw new ArgumentOutOfRangeException(nameof(payment), "Unknown payment status.");
         }
     }
 

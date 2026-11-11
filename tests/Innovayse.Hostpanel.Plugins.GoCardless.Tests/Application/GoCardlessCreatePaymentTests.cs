@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
+using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
@@ -47,7 +48,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_ValidInstruction_ReturnsTheHostedPageSession()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness);
 
         var session = await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
@@ -64,7 +65,8 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_ValidInstruction_SendsThePaymentRequest()
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = "GBP" });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Currency] = "GBP" });
         GivenAHostedPage(harness);
 
         await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
@@ -83,7 +85,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_NoDescription_UsesTheOrderNumber()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness);
 
         await harness.Gateway.CreatePaymentAsync(Instruction with { Description = null }, CancellationToken.None);
@@ -96,7 +98,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_LongDescription_CutsItToTheDocumentedLength()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness);
         var longText = new string('x', GoCardlessDescriptions.MaxLength + 50);
 
@@ -116,7 +118,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_ValidInstruction_SendsThePayerBackToTheReturnUrl()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness);
 
         await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
@@ -141,7 +143,7 @@ public sealed class GoCardlessCreatePaymentTests
     [InlineData("", true)]
     public async Task CreatePaymentAsync_FallbackSetting_FollowsTheSetting(string? setting, bool expected)
     {
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.BankDebitFallback] = setting });
         GivenAHostedPage(harness);
 
@@ -158,7 +160,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_FallbackNotABoolean_RefusesBeforeAnyCall()
     {
-        var harness = new GatewayHarness(
+        using var harness = new GatewayHarness(
             new Dictionary<string, string?> { [GoCardlessConfigKeys.BankDebitFallback] = "maybe" });
 
         await Assert.ThrowsAsync<InvalidOperationException>(
@@ -172,7 +174,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_RetryAndChangedAmount_KeepTheKeyOnlyForTheRetry()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness);
 
         await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
@@ -194,7 +196,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_IdempotencyConflict_ContinuesWithTheEarlierBillingRequest()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var conflict = GoCardlessSamples.Error(
             "invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict, GoCardlessSamples.BillingRequestId);
         harness.Handler.Reply(
@@ -214,7 +216,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_OtherConflict_IsRaisedNotFollowed()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var conflict = GoCardlessSamples.Error("invalid_state", "resource_in_use", GoCardlessSamples.BillingRequestId);
         harness.Handler.Reply(
             HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Conflict, conflict);
@@ -232,7 +234,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_HttpReturnUrl_RefusesBeforeAnyCall()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
 
         await Assert.ThrowsAsync<ArgumentException>(
             () => harness.Gateway.CreatePaymentAsync(
@@ -254,7 +256,7 @@ public sealed class GoCardlessCreatePaymentTests
     [InlineData(long.MaxValue)]
     public async Task CreatePaymentAsync_AmountOutsideTheRange_RefusesBeforeAnyCall(long amountMinor)
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
 
         await Assert.ThrowsAsync<ArgumentOutOfRangeException>(
             () => harness.Gateway.CreatePaymentAsync(
@@ -268,7 +270,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_LargestAmount_IsSentAsItIs()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness);
 
         await harness.Gateway.CreatePaymentAsync(
@@ -292,15 +294,67 @@ public sealed class GoCardlessCreatePaymentTests
     [InlineData("sandbox", "https://pay-sandbox.gocardless.com:8443/billing/static/flow?id=BRF1")]
     [InlineData("sandbox", "https://user@pay-sandbox.gocardless.com/billing/static/flow?id=BRF1")]
     [InlineData("live", GoCardlessSamples.SandboxHostedPage)]
-    public async Task CreatePaymentAsync_HostedPageNotOfTheMode_RaisesForeignHost(string mode, string hostedPage)
+    public async Task CreatePaymentAsync_HostedPageNotOfTheMode_RaisesForeignHostedPage(string mode, string hostedPage)
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = mode });
         GivenAHostedPage(harness, hostedPage);
+
+        var ex = await Assert.ThrowsAsync<GoCardlessRejectedException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(GoCardlessRejection.ForeignHostedPage, ex.Rejection);
+    }
+
+    /// <summary>
+    /// A payment whose billing request call times out, or cannot reach GoCardless, is raised with its own kind, and no
+    /// flow is created. Neither the token nor the detail of the connection fault is revealed.
+    /// </summary>
+    /// <param name="kind">The name of the kind of failure.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(nameof(GoCardlessFailureKind.Timeout))]
+    [InlineData(nameof(GoCardlessFailureKind.Transport))]
+    public async Task CreatePaymentAsync_BillingRequestTimesOutOrFails_Raises(string kind)
+    {
+        var expected = Enum.Parse<GoCardlessFailureKind>(kind);
+        using var harness = new GatewayHarness();
+        harness.Handler.Interrupt(
+            HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, FakeInterruptions.Of(expected));
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
             () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
 
-        Assert.Equal(GoCardlessFailureKind.ForeignHost, ex.Kind);
+        Assert.Equal(expected, ex.Kind);
+        Assert.Single(harness.Handler.Requests);
+        Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A payment whose billing request exists but whose flow call times out, or cannot reach GoCardless, is raised with
+    /// its own kind, and the payer gets no redirect.
+    /// </summary>
+    /// <param name="kind">The name of the kind of failure.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(nameof(GoCardlessFailureKind.Timeout))]
+    [InlineData(nameof(GoCardlessFailureKind.Transport))]
+    public async Task CreatePaymentAsync_FlowTimesOutOrFails_Raises(string kind)
+    {
+        var expected = Enum.Parse<GoCardlessFailureKind>(kind);
+        using var harness = new GatewayHarness();
+        var billingRequest = GoCardlessSamples.BillingRequest("pending", null);
+        harness.Handler.Reply(
+            HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Created, billingRequest);
+        harness.Handler.Interrupt(HttpMethod.Post, GoCardlessSamples.FlowsPath, FakeInterruptions.Of(expected));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(expected, ex.Kind);
+        Assert.Equal(2, harness.Handler.Requests.Count);
+        Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>In live mode the live hosted page is accepted.</summary>
@@ -308,7 +362,8 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_LiveMode_AcceptsTheLiveHostedPage()
     {
-        var harness = new GatewayHarness(new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = "live" });
+        using var harness = new GatewayHarness(
+            new Dictionary<string, string?> { [GoCardlessConfigKeys.Mode] = "live" });
         GivenAHostedPage(harness, GoCardlessSamples.LiveHostedPage);
 
         var session = await harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
@@ -321,7 +376,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_NoHostedPage_RaisesUnreadableBody()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         GivenAHostedPage(harness, null);
 
         var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
@@ -335,7 +390,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_NoBillingRequestId_RaisesUnreadableBodyAndCreatesNoFlow()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var noId = GoCardlessSamples.BillingRequest("pending", null, string.Empty);
         harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Created, noId);
 
@@ -351,7 +406,7 @@ public sealed class GoCardlessCreatePaymentTests
     [Fact]
     public async Task CreatePaymentAsync_VendorRefusal_RaisesWithoutLeaking()
     {
-        var harness = new GatewayHarness();
+        using var harness = new GatewayHarness();
         var refusal = GoCardlessSamples.Error("validation_failed", "invalid_amount");
         harness.Handler.Reply(
             HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.UnprocessableEntity, refusal);

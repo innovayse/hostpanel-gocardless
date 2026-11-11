@@ -159,6 +159,21 @@ internal static class GoCardlessSamples
             + errors + "}}";
     }
 
+    /// <summary>
+    /// Pads a JSON object with a text member it does not need, so that it is exactly the given number of bytes long.
+    /// The padded object still holds everything the original did, so only its size can make a client refuse it.
+    /// </summary>
+    /// <param name="json">The JSON object, ASCII only, short enough to take the padding member.</param>
+    /// <param name="length">The number of bytes the result has.</param>
+    /// <returns>The padded JSON object.</returns>
+    public static string PadTo(string json, int length)
+    {
+        const string head = ",\"padding\":\"";
+        const string tail = "\"}";
+        var filler = length - json.Length - head.Length - tail.Length + 1;
+        return json[..^1] + head + new string('x', filler) + tail;
+    }
+
     /// <summary>Builds a refund list answer with the given cursor for the next page.</summary>
     /// <param name="after">The cursor as JSON: <c>null</c> or a quoted text.</param>
     /// <param name="refunds">The refund objects to list, already written as JSON.</param>
