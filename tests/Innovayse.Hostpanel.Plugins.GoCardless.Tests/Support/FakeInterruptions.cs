@@ -20,4 +20,12 @@ internal static class FakeInterruptions
 
         return _ => Task.FromException(new HttpRequestException(ConnectionDetail));
     }
+
+    /// <summary>Cancels the request with the token it was sent with, as a cancellation by the caller does.</summary>
+    /// <param name="ct">The cancellation token of the request.</param>
+    /// <returns>A task that is cancelled.</returns>
+    public static Task Cancelled(CancellationToken ct)
+    {
+        return Task.FromException(new OperationCanceledException(ct));
+    }
 }

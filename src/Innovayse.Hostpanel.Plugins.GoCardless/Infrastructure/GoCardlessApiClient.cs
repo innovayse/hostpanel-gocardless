@@ -48,8 +48,11 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// <summary>The longest one call to GoCardless may take before it counts as a timeout.</summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
-    /// <summary>How the JSON answers of GoCardless are read: property names are given on the wire records.</summary>
-    private static readonly JsonSerializerOptions JsonOptions = new() { PropertyNameCaseInsensitive = true };
+    /// <summary>
+    /// How the JSON bodies of GoCardless are written and read. The options are the defaults on purpose: every wire name
+    /// is pinned by an attribute on the wire record, so no naming policy and no case folding is wanted.
+    /// </summary>
+    private static readonly JsonSerializerOptions JsonOptions = new();
 
     /// <summary>HTTP client used for every call to GoCardless.</summary>
     private readonly HttpClient _http;
@@ -96,7 +99,7 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         CancellationToken ct)
     {
         const string operation = GoCardlessOperations.CreateBillingRequest;
-        var body = GoCardlessRequests.CreateBillingRequest(instruction, currency, bankDebitFallback);
+        var body = Json(GoCardlessCreateBillingRequestWire.From(instruction, currency, bankDebitFallback));
         try
         {
             var text = await SendAsync(
@@ -115,7 +118,7 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     public async Task<string?> CreateFlowAsync(string billingRequestId, string returnUrl, CancellationToken ct)
     {
         const string operation = GoCardlessOperations.CreateFlow;
-        var body = GoCardlessRequests.CreateFlow(billingRequestId, returnUrl);
+        var body = Json(GoCardlessCreateFlowWire.From(billingRequestId, returnUrl));
         var text = await SendAsync(HttpMethod.Post, GoCardlessEndpoints.BillingRequestFlows, operation, body, null, ct);
         return Read<GoCardlessFlowWire>(text, GoCardlessMembers.BillingRequestFlows, operation).AuthorisationUrl;
     }
@@ -150,9 +153,20 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         CancellationToken ct)
     {
         const string operation = GoCardlessOperations.CreateRefund;
-        var body = GoCardlessRequests.Refund(paymentId, amountMinor, totalAmountConfirmation, hostRefundId);
-        var text = await SendAsync(HttpMethod.Post, GoCardlessEndpoints.Refunds, operation, body, idempotencyKey, ct);
-        return Read<GoCardlessRefundWire>(text, GoCardlessMembers.Refunds, operation).ToDomain();
+        var body = Json(GoCardlessCreateRefundWire.From(paymentId, amountMinor, totalAmountConfirmation, hostRefundId));
+        try
+        {
+            var text = await SendAsync(
+                HttpMethod.Post, GoCardlessEndpoints.Refunds, operation, body, idempotencyKey, ct);
+            return Read<GoCardlessRefundWire>(text, GoCardlessMembers.Refunds, operation).ToDomain();
+        }
+        catch (GoCardlessApiException ex) when (ex.IdempotentConflictResourceId is { } existing)
+        {
+            // A repeat of a call that already created the refund: that refund is the answer. GoCardless names the
+            // existing resource for every create call that meets its own idempotency key, and the key of a refund is a
+            // digest of the host's refund id.
+            return await GetRefundAsync(existing, ct);
+        }
     }
 
     /// <inheritdoc/>
@@ -163,6 +177,15 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         var path = GoCardlessEndpoints.RefundList(paymentId);
         var text = await SendAsync(HttpMethod.Get, path, operation, null, null, ct);
         return Read<GoCardlessRefundListWire>(text, null, operation).ToDomain();
+    }
+
+    /// <summary>Writes a request body as JSON.</summary>
+    /// <typeparam name="T">The wire record of the body.</typeparam>
+    /// <param name="body">The body.</param>
+    /// <returns>The JSON text.</returns>
+    private static string Json<T>(T body)
+    {
+        return JsonSerializer.Serialize(body, JsonOptions);
     }
 
     /// <summary>
@@ -218,6 +241,18 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     {
         return TryRead<T>(text, member)
             ?? throw new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody);
+    }
+
+    /// <summary>Reads one refund, the one an idempotency conflict names.</summary>
+    /// <param name="refundId">The refund id.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The refund.</returns>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    private async Task<GoCardlessRefund> GetRefundAsync(string refundId, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.GetRefund;
+        var text = await SendAsync(HttpMethod.Get, GoCardlessEndpoints.Refund(refundId), operation, null, null, ct);
+        return Read<GoCardlessRefundWire>(text, GoCardlessMembers.Refunds, operation).ToDomain();
     }
 
     /// <summary>Sends an authorised call and returns the body of a success answer.</summary>
@@ -280,8 +315,10 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
             _logger.LogWarning("GoCardless {Operation} timed out", operation);
             throw new GoCardlessApiException(operation, GoCardlessFailureKind.Timeout);
         }
-        catch (HttpRequestException ex)
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
         {
+            // An IOException is what the body stream raises when the connection breaks while the body is read, after
+            // the headers have arrived: the same failure as one before them.
             _logger.LogWarning(
                 "GoCardless {Operation} could not reach GoCardless: {Reason}", operation, ex.GetType().Name);
             throw new GoCardlessApiException(operation, GoCardlessFailureKind.Transport);
@@ -322,7 +359,7 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
             buffer.Write(chunk, 0, read);
         }
 
-        return Encoding.UTF8.GetString(buffer.ToArray());
+        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
     }
 
     /// <summary>
@@ -351,6 +388,21 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     }
 
     /// <summary>
+    /// Tells the kind of failure an HTTP status is: too many calls, a fault of GoCardless, or a refusal.
+    /// </summary>
+    /// <param name="status">The HTTP status of a failure answer.</param>
+    /// <returns>The kind.</returns>
+    private static GoCardlessFailureKind KindOf(HttpStatusCode status)
+    {
+        return status switch
+        {
+            HttpStatusCode.TooManyRequests => GoCardlessFailureKind.RateLimited,
+            >= HttpStatusCode.InternalServerError => GoCardlessFailureKind.ServerError,
+            _ => GoCardlessFailureKind.VendorError,
+        };
+    }
+
+    /// <summary>
     /// Builds the exception for a failure answer, taking only the error type and reason codes from the body, and only
     /// when they have the shape of a code.
     /// </summary>
@@ -374,6 +426,6 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
             errorType,
             reason);
         return new GoCardlessApiException(
-            operation, GoCardlessFailureKind.VendorError, status, errorType, reason, conflictingResourceId);
+            operation, KindOf(status), status, errorType, reason, conflictingResourceId);
     }
 }

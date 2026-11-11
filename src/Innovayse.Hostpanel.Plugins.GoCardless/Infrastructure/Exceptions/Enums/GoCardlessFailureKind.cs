@@ -7,7 +7,9 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums
 /// </summary>
 internal enum GoCardlessFailureKind
 {
-    /// <summary>GoCardless answered with a failure status and an error of its own.</summary>
+    /// <summary>
+    /// GoCardless refused the call with a failure status other than 429 and 5xx, and an error of its own.
+    /// </summary>
     VendorError = 1,
 
     /// <summary>
@@ -23,4 +25,12 @@ internal enum GoCardlessFailureKind
 
     /// <summary>The answer came from another address than the one that was called, as after a redirect.</summary>
     RedirectedAway = 7,
+
+    /// <summary>GoCardless answered HTTP 429: too many calls, so the same call may succeed later.</summary>
+    RateLimited = 8,
+
+    /// <summary>
+    /// GoCardless answered with a 5xx status: it failed on its side, so the same call may succeed later.
+    /// </summary>
+    ServerError = 9,
 }

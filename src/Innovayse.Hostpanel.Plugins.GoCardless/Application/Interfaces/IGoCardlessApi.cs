@@ -48,7 +48,10 @@ internal interface IGoCardlessApi
     /// <returns>The payment.</returns>
     Task<GoCardlessPayment> GetPaymentAsync(string paymentId, CancellationToken ct);
 
-    /// <summary>Refunds a payment, fully or partly.</summary>
+    /// <summary>
+    /// Refunds a payment, fully or partly. A repeat under the same idempotency key answers the refund that the first
+    /// call created, so a retry never creates a second one.
+    /// </summary>
     /// <param name="paymentId">The payment id.</param>
     /// <param name="amountMinor">The amount to refund, in minor units.</param>
     /// <param name="totalAmountConfirmation">

@@ -357,6 +357,81 @@ public sealed class GoCardlessCreatePaymentTests
         Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// A billing request call that GoCardless answers with 429 or a 5xx status is raised with its own kind, and no flow
+    /// is created, so the host can tell a call to retry later from a refusal.
+    /// </summary>
+    /// <param name="status">The HTTP status of the answer.</param>
+    /// <param name="kind">The name of the kind the status must raise.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(GoCardlessFailureKind.RateLimited))]
+    [InlineData(HttpStatusCode.InternalServerError, nameof(GoCardlessFailureKind.ServerError))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, nameof(GoCardlessFailureKind.ServerError))]
+    public async Task CreatePaymentAsync_BillingRequestRateLimitedOrServerFault_RaisesItsKind(
+        HttpStatusCode status, string kind)
+    {
+        using var harness = new GatewayHarness();
+        var refusal = GoCardlessSamples.Error("gocardless", "refused");
+        harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, status, refusal);
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(Enum.Parse<GoCardlessFailureKind>(kind), ex.Kind);
+        Assert.Equal(status, ex.HttpStatus);
+        Assert.Single(harness.Handler.Requests);
+    }
+
+    /// <summary>
+    /// A flow call that GoCardless answers with 429 or a 5xx status is raised with its own kind, and the payer gets no
+    /// redirect.
+    /// </summary>
+    /// <param name="status">The HTTP status of the answer.</param>
+    /// <param name="kind">The name of the kind the status must raise.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(GoCardlessFailureKind.RateLimited))]
+    [InlineData(HttpStatusCode.BadGateway, nameof(GoCardlessFailureKind.ServerError))]
+    public async Task CreatePaymentAsync_FlowRateLimitedOrServerFault_RaisesItsKind(HttpStatusCode status, string kind)
+    {
+        using var harness = new GatewayHarness();
+        var billingRequest = GoCardlessSamples.BillingRequest("pending", null);
+        harness.Handler.Reply(
+            HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Created, billingRequest);
+        var refusal = GoCardlessSamples.Error("gocardless", "refused");
+        harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.FlowsPath, status, refusal);
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(Enum.Parse<GoCardlessFailureKind>(kind), ex.Kind);
+        Assert.Equal(2, harness.Handler.Requests.Count);
+    }
+
+    /// <summary>
+    /// A billing request whose answer body breaks while it is read, after the headers arrived, is raised as a
+    /// transport failure without an inner exception, and no flow is created.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_BillingRequestBodyReadBreaks_RaisesTransport()
+    {
+        using var harness = new GatewayHarness();
+        harness.Handler.ReplyWith(
+            HttpMethod.Post,
+            GoCardlessSamples.BillingRequestsPath,
+            new FakeReply(HttpStatusCode.Created, string.Empty, BodyReadFails: true));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => harness.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None));
+
+        Assert.Equal(GoCardlessFailureKind.Transport, ex.Kind);
+        Assert.Null(ex.InnerException);
+        Assert.Single(harness.Handler.Requests);
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
+    }
+
     /// <summary>In live mode the live hosted page is accepted.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]

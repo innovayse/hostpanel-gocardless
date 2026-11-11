@@ -342,6 +342,51 @@ public sealed class GoCardlessGetStatusTests
         Assert.Equal(status, ex.HttpStatus);
     }
 
+    /// <summary>A rate limit and an outage of GoCardless are raised with their own kinds, never a state.</summary>
+    /// <param name="status">The HTTP status.</param>
+    /// <param name="kind">The name of the kind the status must raise.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(GoCardlessFailureKind.RateLimited))]
+    [InlineData(HttpStatusCode.InternalServerError, nameof(GoCardlessFailureKind.ServerError))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, nameof(GoCardlessFailureKind.ServerError))]
+    public async Task GetStatusAsync_RateLimitOrOutage_RaisesItsKind(HttpStatusCode status, string kind)
+    {
+        using var harness = new GatewayHarness();
+        var refusal = GoCardlessSamples.Error("gocardless", "refused");
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, status, refusal);
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
+
+        Assert.Equal(Enum.Parse<GoCardlessFailureKind>(kind), ex.Kind);
+        Assert.Equal(status, ex.HttpStatus);
+    }
+
+    /// <summary>
+    /// An answer whose body breaks while it is read, after the headers arrived, is raised as a transport failure
+    /// without an inner exception, never read as declined, and the other mode is not asked.
+    /// </summary>
+    /// <param name="status">The HTTP status of the answer whose body breaks.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.NotFound)]
+    public async Task GetStatusAsync_BodyReadBreaks_RaisesTransportInsteadOfDeclining(HttpStatusCode status)
+    {
+        using var harness = new GatewayHarness();
+        harness.Handler.ReplyWith(
+            HttpMethod.Get,
+            GoCardlessSamples.BillingRequestPath,
+            new FakeReply(status, string.Empty, BodyReadFails: true));
+
+        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(() => StatusAsync(harness));
+
+        Assert.Equal(GoCardlessFailureKind.Transport, ex.Kind);
+        Assert.Null(ex.InnerException);
+        Assert.Single(harness.Handler.Requests);
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
+    }
+
     /// <summary>An unreadable answer is raised, not read as a state.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]

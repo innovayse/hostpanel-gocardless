@@ -94,6 +94,21 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
         return authorization is null ? $"{method} {path}" : $"{method} {path} {authorization}";
     }
 
+    /// <summary>Builds the body of a reply the way its flags say the answer arrives.</summary>
+    /// <param name="reply">The reply.</param>
+    /// <returns>A body that breaks when read, one that announces no length, or a plain sized one.</returns>
+    private static HttpContent BuildContent(FakeReply reply)
+    {
+        if (reply.BodyReadFails)
+        {
+            return new StreamContent(new FailingReadStream());
+        }
+
+        return reply.AnnouncesLength
+            ? new StringContent(reply.Body, Encoding.UTF8, "application/json")
+            : new UnsizedContent(reply.Body);
+    }
+
     /// <summary>Answers a request from the canned routes and records it.</summary>
     /// <param name="request">The request.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -123,12 +138,9 @@ internal sealed class FakeHttpMessageHandler : HttpMessageHandler
             await reply.Interruption(cancellationToken);
         }
 
-        HttpContent content = reply.AnnouncesLength
-            ? new StringContent(reply.Body, Encoding.UTF8, "application/json")
-            : new UnsizedContent(reply.Body);
         return new HttpResponseMessage(reply.Status)
         {
-            Content = content,
+            Content = BuildContent(reply),
 
             // The client of the host fills in the request an answer belongs to; a fake has to do the same.
             RequestMessage = reply.KnowsItsRequest

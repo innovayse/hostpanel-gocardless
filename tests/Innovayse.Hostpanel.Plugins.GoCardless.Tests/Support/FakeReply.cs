@@ -19,10 +19,15 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Tests.Support;
 /// <param name="KnowsItsRequest">
 /// Whether the answer says which request it answers; <see langword="false"/> leaves that out.
 /// </param>
+/// <param name="BodyReadFails">
+/// Whether reading the body fails with an <see cref="IOException"/> after the headers have arrived, as a broken
+/// connection does; the <paramref name="Body"/> is then never delivered.
+/// </param>
 internal sealed record FakeReply(
     HttpStatusCode Status,
     string Body,
     Func<CancellationToken, Task>? Interruption = null,
     Uri? FinalUri = null,
     bool AnnouncesLength = true,
-    bool KnowsItsRequest = true);
+    bool KnowsItsRequest = true,
+    bool BodyReadFails = false);

@@ -84,12 +84,32 @@ internal sealed class GoCardlessApiException : Exception
     /// <param name="errorType">GoCardless's error type code, or <see langword="null"/>.</param>
     /// <param name="reason">GoCardless's error reason code, or <see langword="null"/>.</param>
     /// <returns>The message.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="kind"/> is not a defined kind.</exception>
     private static string BuildMessage(
         string operation, GoCardlessFailureKind kind, HttpStatusCode? httpStatus, string? errorType, string? reason)
     {
         var status = httpStatus is { } code ? $", HTTP {(int)code} {code}" : string.Empty;
         var codes = string.Join(", ", new[] { errorType, reason }.Where(c => !string.IsNullOrEmpty(c)));
         var detail = codes.Length == 0 ? string.Empty : $" ({codes})";
-        return $"GoCardless {operation} failed: {kind}{status}{detail}.";
+        return $"GoCardless {operation} failed: {Describe(kind)}{status}{detail}.";
+    }
+
+    /// <summary>Names a kind of failure in words, so a message reads without a lookup of the enum.</summary>
+    /// <param name="kind">Why the call failed.</param>
+    /// <returns>The words.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="kind"/> is not a defined kind.</exception>
+    private static string Describe(GoCardlessFailureKind kind)
+    {
+        return kind switch
+        {
+            GoCardlessFailureKind.VendorError => "refused",
+            GoCardlessFailureKind.UnreadableBody => "unreadable answer",
+            GoCardlessFailureKind.Timeout => "timed out",
+            GoCardlessFailureKind.Transport => "could not be reached",
+            GoCardlessFailureKind.RedirectedAway => "answered from another address",
+            GoCardlessFailureKind.RateLimited => "rate limited",
+            GoCardlessFailureKind.ServerError => "server error",
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown GoCardless failure kind."),
+        };
     }
 }

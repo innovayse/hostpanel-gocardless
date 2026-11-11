@@ -29,6 +29,9 @@ internal static class GoCardlessSamples
     /// <summary>The path that creates a refund and lists them.</summary>
     public const string RefundsPath = "/refunds";
 
+    /// <summary>The path of the sample refund.</summary>
+    public const string RefundPath = RefundsPath + "/" + RefundId;
+
     /// <summary>The hosted page the sandbox sample flow sends the payer to.</summary>
     public const string SandboxHostedPage =
         "https://pay-sandbox.gocardless.com/billing/static/flow?id=BRF0000SYNTHETIC1";

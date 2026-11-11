@@ -647,23 +647,112 @@ public sealed class GoCardlessRefundTests
     }
 
     /// <summary>
-    /// An idempotency conflict on a refund is raised, not followed: a retry goes through the total and the list.
+    /// An idempotency conflict on a refund continues with the earlier refund GoCardless names, which is fetched and
+    /// answered, and no second refund is created.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task RefundAsync_IdempotencyConflict_IsRaisedNotFollowed()
+    public async Task RefundAsync_IdempotencyConflict_AnswersTheEarlierRefund()
     {
         using var harness = new GatewayHarness();
         GivenAPayment(harness);
         var conflict = GoCardlessSamples.Error(
             "invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict, GoCardlessSamples.RefundId);
         harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.RefundsPath, HttpStatusCode.Conflict, conflict);
+        var earlier = GoCardlessSamples.Refund("paid", HostRefundId);
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundPath, HttpStatusCode.OK, earlier);
 
-        var ex = await Assert.ThrowsAsync<GoCardlessApiException>(
-            () => harness.Gateway.RefundAsync(Instruction(), CancellationToken.None));
+        var reference = await harness.Gateway.RefundAsync(Instruction(), CancellationToken.None);
+
+        Assert.Equal(GoCardlessSamples.RefundId, reference);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GoCardlessSamples.RefundsPath));
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Get, GoCardlessSamples.RefundPath));
+    }
+
+    /// <summary>
+    /// An earlier refund that an idempotency conflict names but that did not happen is raised as a rejection, never
+    /// answered as a reference.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_IdempotencyConflictWithARefundThatDidNotHappen_RaisesRefundNotDone()
+    {
+        using var harness = new GatewayHarness();
+        GivenAPayment(harness);
+        var conflict = GoCardlessSamples.Error(
+            "invalid_state", GoCardlessErrorCodes.IdempotentCreationConflict, GoCardlessSamples.RefundId);
+        harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.RefundsPath, HttpStatusCode.Conflict, conflict);
+        var earlier = GoCardlessSamples.Refund("cancelled", HostRefundId);
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.RefundPath, HttpStatusCode.OK, earlier);
+
+        var ex = await RefundRaisingAsync<GoCardlessRejectedException>(harness);
+
+        Assert.Equal(GoCardlessRejection.RefundNotDone, ex.Rejection);
+    }
+
+    /// <summary>A conflict that is not an idempotency conflict is raised, not followed.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_OtherConflict_IsRaisedNotFollowed()
+    {
+        using var harness = new GatewayHarness();
+        GivenAPayment(harness);
+        var conflict = GoCardlessSamples.Error("invalid_state", "resource_in_use", GoCardlessSamples.RefundId);
+        harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.RefundsPath, HttpStatusCode.Conflict, conflict);
+
+        var ex = await RefundRaisingAsync<GoCardlessApiException>(harness);
 
         Assert.Equal(HttpStatusCode.Conflict, ex.HttpStatus);
-        Assert.Equal(1, harness.Handler.Requests.Count(r => r.Method == HttpMethod.Post));
+        Assert.Equal(GoCardlessFailureKind.VendorError, ex.Kind);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, GoCardlessSamples.RefundPath));
+    }
+
+    /// <summary>
+    /// A refund call that GoCardless answers with 429 or a 5xx status is raised with its own kind and never reported as
+    /// done; the host's retry finds the refund through the refunded total if GoCardless made it.
+    /// </summary>
+    /// <param name="status">The HTTP status of the answer.</param>
+    /// <param name="kind">The name of the kind the status must raise.</param>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Theory]
+    [InlineData(HttpStatusCode.TooManyRequests, nameof(GoCardlessFailureKind.RateLimited))]
+    [InlineData(HttpStatusCode.InternalServerError, nameof(GoCardlessFailureKind.ServerError))]
+    [InlineData(HttpStatusCode.ServiceUnavailable, nameof(GoCardlessFailureKind.ServerError))]
+    public async Task RefundAsync_RateLimitedOrServerFault_RaisesItsKind(HttpStatusCode status, string kind)
+    {
+        using var harness = new GatewayHarness();
+        GivenAPayment(harness);
+        var refusal = GoCardlessSamples.Error("gocardless", "refused");
+        harness.Handler.Reply(HttpMethod.Post, GoCardlessSamples.RefundsPath, status, refusal);
+
+        var ex = await RefundRaisingAsync<GoCardlessApiException>(harness);
+
+        Assert.Equal(Enum.Parse<GoCardlessFailureKind>(kind), ex.Kind);
+        Assert.Equal(status, ex.HttpStatus);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GoCardlessSamples.RefundsPath));
+    }
+
+    /// <summary>
+    /// A refund whose answer body breaks while it is read, after the headers arrived, is raised as a transport failure
+    /// without an inner exception and never reported as done, though GoCardless may have made the refund.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task RefundAsync_BodyReadBreaks_RaisesTransport()
+    {
+        using var harness = new GatewayHarness();
+        GivenAPayment(harness);
+        harness.Handler.ReplyWith(
+            HttpMethod.Post,
+            GoCardlessSamples.RefundsPath,
+            new FakeReply(HttpStatusCode.Created, string.Empty, BodyReadFails: true));
+
+        var ex = await RefundRaisingAsync<GoCardlessApiException>(harness);
+
+        Assert.Equal(GoCardlessFailureKind.Transport, ex.Kind);
+        Assert.Null(ex.InnerException);
+        Assert.Equal(1, harness.Handler.Count(HttpMethod.Post, GoCardlessSamples.RefundsPath));
+        Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -20,6 +20,9 @@ internal static class GoCardlessOperations
     /// <summary>Creating a refund.</summary>
     public const string CreateRefund = "create refund";
 
+    /// <summary>Reading a refund.</summary>
+    public const string GetRefund = "get refund";
+
     /// <summary>Listing the refunds of a payment.</summary>
     public const string ListRefunds = "list refunds";
 }
