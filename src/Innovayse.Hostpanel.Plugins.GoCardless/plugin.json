@@ -1,0 +1,108 @@
+{
+  "manifestVersion": 2,
+  "id": "gocardless",
+  "name": "GoCardless",
+  "version": "1.0.0",
+  "author": "Innovayse",
+  "description": "Bank payments through GoCardless hosted pages: instant bank payment with a bank debit fallback, status by polling, and refunds.",
+  "type": "Payment",
+  "category": "Payment Gateways",
+  "color": "#FFE500",
+  "tags": ["payments", "gocardless", "bank-debit", "direct-debit", "open-banking"],
+  "icon": "assets/icon.svg",
+  "entryPoint": "Innovayse.Hostpanel.Plugins.GoCardless.Application.GoCardlessPaymentGateway",
+  "sdkVersion": "1.0",
+  "license": "Proprietary",
+  "minHostVersion": "0.4.0",
+  "permissions": [],
+  "documentationUrl": "https://github.com/innovayse/hostpanel-gocardless#readme",
+  "supportUrl": "https://github.com/innovayse/hostpanel-gocardless/issues",
+  "showInIntegrations": true,
+  "integrationsCategory": "Payment Gateways",
+  "settings": [
+    {
+      "key": "mode",
+      "label": "setting.mode",
+      "type": "select",
+      "required": true,
+      "default": "sandbox",
+      "description": "setting.mode.help",
+      "options": [
+        { "value": "sandbox", "label": "Sandbox (no real money)" },
+        { "value": "live", "label": "Live (real money)" }
+      ]
+    },
+    {
+      "key": "sandbox_access_token",
+      "label": "setting.sandboxAccessToken",
+      "type": "secret",
+      "required": false,
+      "description": "setting.sandboxAccessToken.help"
+    },
+    {
+      "key": "live_access_token",
+      "label": "setting.liveAccessToken",
+      "type": "secret",
+      "required": false,
+      "description": "setting.liveAccessToken.help"
+    },
+    {
+      "key": "currency",
+      "label": "setting.currency",
+      "type": "select",
+      "required": true,
+      "default": "EUR",
+      "description": "setting.currency.help",
+      "options": [
+        { "value": "EUR", "label": "EUR" },
+        { "value": "GBP", "label": "GBP" }
+      ]
+    },
+    {
+      "key": "bank_debit_fallback",
+      "label": "setting.bankDebitFallback",
+      "type": "boolean",
+      "required": false,
+      "default": "true",
+      "description": "setting.bankDebitFallback.help"
+    }
+  ],
+  "locales": {
+    "en": {
+      "setting.mode": "Mode",
+      "setting.mode.help": "Sandbox uses the sandbox access token and moves no money. Switch to Live only when the live access token is saved.",
+      "setting.sandboxAccessToken": "Sandbox access token",
+      "setting.sandboxAccessToken.help": "The access token of your GoCardless sandbox account, starting with sandbox_. Used while the mode is Sandbox.",
+      "setting.liveAccessToken": "Live access token",
+      "setting.liveAccessToken.help": "The access token of your live GoCardless account, starting with live_. Used while the mode is Live.",
+      "setting.currency": "Currency",
+      "setting.currency.help": "The one currency this plugin charges in. Invoices in any other currency are not offered GoCardless.",
+      "setting.bankDebitFallback": "Bank debit fallback",
+      "setting.bankDebitFallback.help": "When on, a payer whose bank cannot do an instant bank payment can pay by bank debit instead. A bank debit settles days later, and the invoice stays unpaid until GoCardless confirms the payment."
+    },
+    "ru": {
+      "setting.mode": "Режим",
+      "setting.mode.help": "Режим Sandbox использует тестовый токен доступа и не двигает деньги. Переключайтесь на Live только после сохранения боевого токена.",
+      "setting.sandboxAccessToken": "Тестовый токен доступа",
+      "setting.sandboxAccessToken.help": "Токен доступа вашего тестового аккаунта GoCardless, начинается с sandbox_. Используется в режиме Sandbox.",
+      "setting.liveAccessToken": "Боевой токен доступа",
+      "setting.liveAccessToken.help": "Токен доступа вашего боевого аккаунта GoCardless, начинается с live_. Используется в режиме Live.",
+      "setting.currency": "Валюта",
+      "setting.currency.help": "Единственная валюта, в которой плагин принимает платежи. Счета в другой валюте не получают GoCardless.",
+      "setting.bankDebitFallback": "Запасной вариант: банковский дебет",
+      "setting.bankDebitFallback.help": "Если включено, плательщик, чей банк не поддерживает мгновенный банковский платёж, может оплатить банковским дебетом. Банковский дебет проходит через несколько дней, и счёт остаётся неоплаченным, пока GoCardless не подтвердит платёж."
+    },
+    "hy": {
+      "setting.mode": "Ռեժիմ",
+      "setting.mode.help": "Sandbox ռեժիմը օգտագործում է փորձնական հասանելիության թոքենը և գումար չի տեղափոխում։ Live անցեք միայն իրական թոքենը պահելուց հետո։",
+      "setting.sandboxAccessToken": "Փորձնական հասանելիության թոքեն",
+      "setting.sandboxAccessToken.help": "Ձեր GoCardless փորձնական հաշվի հասանելիության թոքենը, սկսվում է sandbox_-ով։ Օգտագործվում է Sandbox ռեժիմում։",
+      "setting.liveAccessToken": "Իրական հասանելիության թոքեն",
+      "setting.liveAccessToken.help": "Ձեր իրական GoCardless հաշվի հասանելիության թոքենը, սկսվում է live_-ով։ Օգտագործվում է Live ռեժիմում։",
+      "setting.currency": "Արժույթ",
+      "setting.currency.help": "Միակ արժույթը, որով plugin-ը վճարում է ընդունում։ Այլ արժույթով հաշիվներին GoCardless չի առաջարկվում։",
+      "setting.bankDebitFallback": "Բանկային դեբետ որպես պահեստային տարբերակ",
+      "setting.bankDebitFallback.help": "Միացրած դեպքում վճարողը, ում բանկը չի աջակցում ակնթարթային բանկային վճարումը, կարող է վճարել բանկային դեբետով։ Բանկային դեբետը ավարտվում է մի քանի օրից, և հաշիվը մնում է չվճարված, մինչև GoCardless-ը հաստատի վճարումը։"
+    }
+  }
+}
