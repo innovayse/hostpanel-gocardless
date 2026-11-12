@@ -12,7 +12,7 @@ by instant bank payment or, when the bank cannot do that and the fallback is on,
 on request. It is an external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
 
 - Plugin id: `gocardless`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.5.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - API: GoCardless API, version header `GoCardless-Version: 2015-07-06`, `https://api.gocardless.com` (live) and `https://api-sandbox.gocardless.com` (sandbox).
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
