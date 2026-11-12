@@ -351,6 +351,7 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         }
     }
 
+    /// <summary>
     /// Tells the kind of failure an HTTP status is: too many calls, a fault of GoCardless, or a refusal.
     /// </summary>
     /// <param name="status">The HTTP status of a failure answer.</param>
