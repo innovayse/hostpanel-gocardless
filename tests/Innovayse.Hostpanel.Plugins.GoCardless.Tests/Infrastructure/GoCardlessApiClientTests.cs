@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
@@ -409,7 +411,7 @@ public sealed class GoCardlessApiClientTests : IDisposable
 
         Assert.Equal(GoCardlessFailureKind.Transport, ex.Kind);
         var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
-        Assert.Contains(nameof(HttpRequestException), warning.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(PluginHttpFault.Transport), warning.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, warning.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
@@ -603,7 +605,7 @@ public sealed class GoCardlessApiClientTests : IDisposable
         Assert.Null(ex.InnerException);
         Assert.Null(ex.HttpStatus);
         var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning);
-        Assert.Contains(nameof(IOException), warning.Message, StringComparison.Ordinal);
+        Assert.Contains(nameof(PluginHttpFault.Transport), warning.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, warning.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(FakeInterruptions.ConnectionDetail, ex.ToString(), StringComparison.Ordinal);
         Assert.DoesNotContain(GatewayHarness.SandboxToken, ex.ToString(), StringComparison.Ordinal);
@@ -770,6 +772,18 @@ public sealed class GoCardlessApiClientTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Conflict, ex.HttpStatus);
         Assert.Single(handler.Requests);
+    }
+
+    /// <summary>
+    /// The HTTP client the plugin sends on does not follow a redirect, which is the rule a host of 3.7.0 or later keeps
+    /// for the client it gives a payment plugin; the SDK contract check proves it against a local listener.
+    /// </summary>
+    /// <returns>A task that completes when the check has run.</returns>
+    [Fact]
+    public async Task HttpClient_RedirectAnswer_IsNotFollowed()
+    {
+        await PluginHttpContract.AssertRedirectIsNotFollowedAsync(
+            () => new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }));
     }
 
     /// <summary>A client cannot be built without a token.</summary>

@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "gocardless",
   "name": "GoCardless",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "Innovayse",
   "description": "Bank payments through GoCardless hosted pages: instant bank payment with a bank debit fallback, status by polling, and refunds.",
   "type": "Payment",

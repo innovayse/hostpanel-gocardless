@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Http;
 using Hostpanel.Sdk.Plugins.Payment;
 using Innovayse.Hostpanel.Plugins.GoCardless.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
@@ -16,8 +18,9 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure;
 /// <summary>
 /// Low-level HTTP client for the GoCardless API calls this plugin uses: billing requests and their hosted page flows,
 /// payments and refunds. It turns every failure into a <see cref="GoCardlessApiException"/> and never logs or reports
-/// the access token or a response body. An answer is read only up to <see cref="MaxResponseBytes"/>, and only when it
-/// comes from the host that was called.
+/// the access token or a response body. Through <see cref="PluginHttp"/> an answer is read only up to
+/// <see cref="MaxResponseBytes"/>, a call has <see cref="RequestTimeout"/> on its clock, and an answer is believed only
+/// when it comes from the host that was called.
 /// </summary>
 internal sealed class GoCardlessApiClient : IGoCardlessApi
 {
@@ -26,9 +29,6 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// a few kilobytes at most, and the largest is a list of up to 500 refunds.
     /// </summary>
     public const int MaxResponseBytes = 1024 * 1024;
-
-    /// <summary>How many bytes of an answer are read in one step.</summary>
-    private const int ReadChunkBytes = 8192;
 
     /// <summary>The scheme the access token is sent under.</summary>
     private const string BearerScheme = "Bearer";
@@ -45,7 +45,16 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// <summary>The media type of every request body and answer.</summary>
     private const string JsonMediaType = "application/json";
 
-    /// <summary>The longest one call to GoCardless may take before it counts as a timeout.</summary>
+    /// <summary>The warning for a call that took longer than <see cref="RequestTimeout"/>.</summary>
+    private const string TimeoutTemplate = "GoCardless {Operation} timed out";
+
+    /// <summary>The warning for a call that did not complete; it names the fault, not the transport's words.</summary>
+    private const string TransportTemplate = "GoCardless {Operation} could not reach GoCardless: {Reason}";
+
+    /// <summary>The warning for an answer that came from another address than the one called.</summary>
+    private const string UnexpectedHostTemplate = "GoCardless {Operation} was answered from a host that was not called";
+
+    /// <summary>The longest one call may take, to its headers and again to its whole body, before a timeout.</summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
@@ -68,15 +77,15 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// <summary>Structured logger; the token and bodies are never logged.</summary>
     private readonly ILogger _logger;
 
-    /// <summary>The clock the request timeout runs on, so a test can drive it.</summary>
-    private readonly TimeProvider _time;
+    /// <summary>Sends the calls, reads the answers within a limit and checks where an answer came from.</summary>
+    private readonly PluginHttp _pluginHttp;
 
     /// <summary>Initializes the client.</summary>
     /// <param name="http">HTTP client used for every call.</param>
     /// <param name="mode">The environment, which decides the API host.</param>
     /// <param name="accessToken">The GoCardless access token of that environment.</param>
     /// <param name="logger">Structured logger.</param>
-    /// <param name="time">The clock the request timeout runs on.</param>
+    /// <param name="time">The clock the request timeout runs on, handed to <see cref="PluginHttp"/>.</param>
     public GoCardlessApiClient(
         HttpClient http, GoCardlessMode mode, string accessToken, ILogger logger, TimeProvider time)
     {
@@ -86,7 +95,7 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         _mode = mode;
         _accessToken = accessToken;
         _logger = logger;
-        _time = time;
+        _pluginHttp = new PluginHttp(time);
     }
 
     /// <inheritdoc/>
@@ -292,15 +301,14 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
             request.Content = new StringContent(jsonBody, Encoding.UTF8, JsonMediaType);
         }
 
-        using var timer = new CancellationTokenSource(RequestTimeout, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, timer.Token);
+        HttpStatusCode? status = null;
         try
         {
-            // The headers only: with the default the client reads the whole body into memory before it returns, which
-            // would make the limit on the body below no limit at all.
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, linked.Token);
-            RequireCalledHost(response, address, operation);
-            var text = await ReadBoundedAsync(response.Content, operation, response.StatusCode, linked.Token);
+            using var response = await _pluginHttp.SendAsync(_http, request, RequestTimeout, ct);
+            status = response.StatusCode;
+            PluginHttp.EnsureFinalHost(response, address);
+            var bytes = await _pluginHttp.ReadBoundedAsync(response, MaxResponseBytes, RequestTimeout, ct);
+            var text = Encoding.UTF8.GetString(bytes);
             if (response.IsSuccessStatusCode)
             {
                 return text;
@@ -308,86 +316,41 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
 
             throw Failure(operation, response.StatusCode, text);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (PluginHttpException ex)
         {
-            // Only the timeout fired: the caller did not cancel. The cause is dropped: it names nothing the message
-            // needs, and a network exception can carry parts of the request.
-            _logger.LogWarning("GoCardless {Operation} timed out", operation);
-            throw new GoCardlessApiException(operation, GoCardlessFailureKind.Timeout);
-        }
-        catch (Exception ex) when (ex is HttpRequestException or IOException)
-        {
-            // An IOException is what the body stream raises when the connection breaks while the body is read, after
-            // the headers have arrived: the same failure as one before them.
-            _logger.LogWarning(
-                "GoCardless {Operation} could not reach GoCardless: {Reason}", operation, ex.GetType().Name);
-            throw new GoCardlessApiException(operation, GoCardlessFailureKind.Transport);
+            throw Translate(ex, operation, status);
         }
     }
 
     /// <summary>
-    /// Reads at most <see cref="MaxResponseBytes"/> of an answer body as text. The answer arrives with its headers read
-    /// only (see <see cref="SendAsync"/>), so the body is still on the wire when this starts: a body that announces
-    /// more than the limit is refused without a byte of it being read, and one that does not announce its length is
-    /// read in steps and abandoned as soon as it passes the limit.
+    /// Turns a fault of <see cref="PluginHttp"/> into the exception of this plugin. This is the one place the faults
+    /// are mapped. The cause is dropped: it names nothing the message needs, and a network exception can carry parts of
+    /// the request.
     /// </summary>
-    /// <param name="content">The body.</param>
-    /// <param name="operation">What is being done, for the error.</param>
-    /// <param name="status">The HTTP status of the answer, for the error.</param>
-    /// <param name="ct">Cancellation token.</param>
-    /// <returns>The body text.</returns>
-    /// <exception cref="GoCardlessApiException">The body is longer than <see cref="MaxResponseBytes"/>.</exception>
-    private static async Task<string> ReadBoundedAsync(
-        HttpContent content, string operation, HttpStatusCode status, CancellationToken ct)
+    /// <param name="fault">The fault.</param>
+    /// <param name="operation">What was being done.</param>
+    /// <param name="status">
+    /// The HTTP status of the answer when its headers had arrived, or <see langword="null"/> when they had not.
+    /// </param>
+    /// <returns>The exception to throw.</returns>
+    private GoCardlessApiException Translate(PluginHttpException fault, string operation, HttpStatusCode? status)
     {
-        if (content.Headers.ContentLength > MaxResponseBytes)
+        switch (fault.Fault)
         {
-            throw new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody, status);
-        }
-
-        await using var stream = await content.ReadAsStreamAsync(ct);
-        using var buffer = new MemoryStream();
-        var chunk = new byte[ReadChunkBytes];
-        int read;
-        while ((read = await stream.ReadAsync(chunk.AsMemory(), ct)) > 0)
-        {
-            if (buffer.Length + read > MaxResponseBytes)
-            {
-                throw new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody, status);
-            }
-
-            buffer.Write(chunk, 0, read);
-        }
-
-        return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, (int)buffer.Length);
-    }
-
-    /// <summary>
-    /// Refuses an answer that did not come from the host that was called. The HTTP client of the host follows redirects
-    /// on its own, and this plugin cannot switch that off, so a redirect to another host cannot be stopped before the
-    /// request is repeated there. What this check guarantees is that such an answer is never read and never believed.
-    /// An answer that does not report the address it came from is refused too: the client of the host always fills it
-    /// in, so a missing one is not an answer this plugin can vouch for.
-    /// </summary>
-    /// <param name="response">The answer.</param>
-    /// <param name="called">The address that was called.</param>
-    /// <param name="operation">What is being done, for the error.</param>
-    /// <exception cref="GoCardlessApiException">
-    /// The final address of the answer is missing, is not https, or is on another host.
-    /// </exception>
-    private void RequireCalledHost(HttpResponseMessage response, Uri called, string operation)
-    {
-        var final = response.RequestMessage?.RequestUri;
-        if (final is null
-            || final.Scheme != Uri.UriSchemeHttps
-            || !string.Equals(final.Host, called.Host, StringComparison.OrdinalIgnoreCase))
-        {
-            _logger.LogWarning("GoCardless {Operation} was answered from a host that was not called", operation);
-            throw new GoCardlessApiException(operation, GoCardlessFailureKind.RedirectedAway, response.StatusCode);
+            case PluginHttpFault.TooLarge:
+                return new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody, status);
+            case PluginHttpFault.UnexpectedHost:
+                _logger.LogWarning(UnexpectedHostTemplate, operation);
+                return new GoCardlessApiException(operation, GoCardlessFailureKind.RedirectedAway, status);
+            case PluginHttpFault.TimedOut:
+                _logger.LogWarning(TimeoutTemplate, operation);
+                return new GoCardlessApiException(operation, GoCardlessFailureKind.Timeout);
+            default:
+                _logger.LogWarning(TransportTemplate, operation, fault.Fault);
+                return new GoCardlessApiException(operation, GoCardlessFailureKind.Transport);
         }
     }
 
-    /// <summary>
     /// Tells the kind of failure an HTTP status is: too many calls, a fault of GoCardless, or a refusal.
     /// </summary>
     /// <param name="status">The HTTP status of a failure answer.</param>
