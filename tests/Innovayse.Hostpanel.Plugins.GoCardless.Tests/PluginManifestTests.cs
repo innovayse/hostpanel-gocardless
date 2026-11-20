@@ -3,8 +3,10 @@ using System.Text.Json.Serialization;
 using System.Xml.Linq;
 using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Manifest;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Innovayse.Hostpanel.Plugins.GoCardless.Application;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Configuration;
@@ -48,16 +50,20 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest declares no routes, no capabilities and no external origins, and the gateway implements no endpoint
-    /// interface: the SDK gives a callback no way to settle a payment, so settlement is the host's polling of the
-    /// status, which always reads GoCardless's own state.
+    /// The manifest declares the stored credentials capability and nothing else, and the gateway implements the
+    /// interface the capability promises, the cancel contract and the status report. It declares no routes and no
+    /// external origins, and implements no endpoint interface: the SDK gives a callback no way to settle a payment, so
+    /// settlement is the host's polling of the status, which always reads GoCardless's own state.
     /// </summary>
     [Fact]
-    public void Manifest_Routes_AreNoneAndSoAreCapabilitiesAndExternalOrigins()
+    public void Manifest_Capabilities_AreStoredCredentialsAndTheGatewayKeepsThePromise()
     {
         var manifest = Load();
 
-        Assert.Empty(manifest.Capabilities);
+        Assert.Equal(new[] { PluginCapabilities.StoredCredentials }, manifest.Capabilities.ToArray());
+        Assert.True(typeof(IStoredCredentialPlugin).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
+        Assert.True(typeof(IPaymentCancelPlugin).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
+        Assert.True(typeof(IPluginStatus).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
         Assert.Empty(manifest.Api.Callbacks);
         Assert.Empty(manifest.Api.Client);
         Assert.Empty(manifest.Api.Admin);

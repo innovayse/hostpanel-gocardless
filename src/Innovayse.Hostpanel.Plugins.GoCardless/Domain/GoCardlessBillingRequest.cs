@@ -11,7 +11,11 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 /// <param name="PaymentId">
 /// The id of the payment created from the billing request, or <see langword="null"/> while there is none.
 /// </param>
-internal sealed record GoCardlessBillingRequest(string? Id, string? Status, string? PaymentId)
+/// <param name="MandateId">
+/// The id of the mandate created from the billing request's mandate request, or <see langword="null"/> while there is
+/// none, which is also the case for a billing request that asked for no mandate.
+/// </param>
+internal sealed record GoCardlessBillingRequest(string? Id, string? Status, string? PaymentId, string? MandateId = null)
 {
     /// <summary>
     /// Tells whether this answer is for the billing request that was asked about. Every use of an answer checks it

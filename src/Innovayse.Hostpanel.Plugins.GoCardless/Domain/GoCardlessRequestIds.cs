@@ -13,6 +13,12 @@ internal static class GoCardlessRequestIds
     /// <summary>The prefix of the key of a refund call.</summary>
     private const string RefundPrefix = "refund";
 
+    /// <summary>The prefix of the key of a create-customer call.</summary>
+    private const string CustomerPrefix = "customer";
+
+    /// <summary>The prefix of the key of a stored charge.</summary>
+    private const string ChargePrefix = "charge";
+
     /// <summary>
     /// The separator between the fields that are hashed; none of them can contain a line break, so two different sets
     /// of fields never hash to the same digest.
@@ -31,18 +37,61 @@ internal static class GoCardlessRequestIds
     /// <param name="currencyAlpha">The alpha code of the currency.</param>
     /// <param name="returnUrl">The address the payer is returned to.</param>
     /// <param name="bankDebitFallback">Whether the payer may fall back to a bank debit.</param>
+    /// <param name="customerRef"> The customer a mandate is saved for, or <see langword="null"/> for a payment that
+    /// saves none. A payment that saves a method is a different request from one that does not, so the customer is part
+    /// of the key only then, and the key of a payment that saves nothing is the same as it always was.
+    /// </param>
     /// <returns>The key.</returns>
     public static string ForBillingRequest(
-        string orderNumber, long amountMinor, string currencyAlpha, string returnUrl, bool bankDebitFallback)
+        string orderNumber,
+        long amountMinor,
+        string currencyAlpha,
+        string returnUrl,
+        bool bankDebitFallback,
+        string? customerRef = null)
     {
-        var text = string.Join(
-            FieldSeparator,
+        var fields = new List<string>
+        {
             orderNumber,
             amountMinor.ToString(CultureInfo.InvariantCulture),
             currencyAlpha,
             returnUrl,
-            bankDebitFallback.ToString(CultureInfo.InvariantCulture));
-        return $"hostpanel-{BillingRequestPrefix}-{Digest(text)}";
+            bankDebitFallback.ToString(CultureInfo.InvariantCulture),
+        };
+        if (customerRef is not null)
+        {
+            fields.Add(customerRef);
+        }
+
+        return $"hostpanel-{BillingRequestPrefix}-{Digest(string.Join(FieldSeparator, fields))}";
+    }
+
+    /// <summary>
+    /// Builds the key for creating the customer of a client from the host's stable client reference, so asking twice
+    /// for the same client meets the first customer instead of making a second one.
+    /// </summary>
+    /// <param name="clientReference">The host's reference for the client.</param>
+    /// <returns>The key.</returns>
+    /// <exception cref="ArgumentException"><paramref name="clientReference"/> is null, empty or white
+    /// space.</exception>
+    public static string ForCustomer(string clientReference)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(clientReference);
+        return $"hostpanel-{CustomerPrefix}-{Digest(clientReference)}";
+    }
+
+    /// <summary>
+    /// Builds the key for a stored charge from the host's idempotency key of the attempt, which the host reuses on
+    /// every retry of one attempt and changes for a new one, so a retry meets the first payment instead of making a
+    /// second.
+    /// </summary>
+    /// <param name="hostKey">The host's idempotency key, opaque ASCII of at most 64 characters.</param>
+    /// <returns>The key.</returns>
+    /// <exception cref="ArgumentException"><paramref name="hostKey"/> is null, empty or white space.</exception>
+    public static string ForCharge(string hostKey)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(hostKey);
+        return $"hostpanel-{ChargePrefix}-{Digest(hostKey)}";
     }
 
     /// <summary>

@@ -235,7 +235,10 @@ public sealed class GoCardlessApiClientTests : IDisposable
         handler.Reply(HttpMethod.Post, GoCardlessSamples.FlowsPath, HttpStatusCode.Created, GoCardlessSamples.Flow());
 
         var hostedPage = await CreateClient(handler).CreateFlowAsync(
-            GoCardlessSamples.BillingRequestId, "https://shop.example.test/back", CancellationToken.None);
+            GoCardlessSamples.BillingRequestId,
+            "https://shop.example.test/back",
+            GoCardlessPrefill.None,
+            CancellationToken.None);
 
         var request = Assert.Single(handler.Requests);
         Assert.False(request.Headers.ContainsKey("Idempotency-Key"));
@@ -707,12 +710,139 @@ public sealed class GoCardlessApiClientTests : IDisposable
         handler.Reply(HttpMethod.Post, GoCardlessSamples.FlowsPath, HttpStatusCode.Created, GoCardlessSamples.Flow());
 
         await CreateClient(handler).CreateFlowAsync(
-            GoCardlessSamples.BillingRequestId, "https://shop.example.test/back", CancellationToken.None);
+            GoCardlessSamples.BillingRequestId,
+            "https://shop.example.test/back",
+            GoCardlessPrefill.None,
+            CancellationToken.None);
 
         Assert.Equal(
             "{\"billing_request_flows\":{\"redirect_uri\":\"https://shop.example.test/back\","
             + "\"exit_uri\":\"https://shop.example.test/back\",\"links\":{\"billing_request\":\"BRQ0000SYNTHETIC1\"}}}",
             Assert.Single(handler.Requests).Body);
+    }
+
+    /// <summary>A prefilled flow writes the language and the customer's e-mail address with the wire names.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreateFlowAsync_Prefill_WritesTheLanguageAndTheEmail()
+    {
+        var handler = new FakeHttpMessageHandler();
+        handler.Reply(HttpMethod.Post, GoCardlessSamples.FlowsPath, HttpStatusCode.Created, GoCardlessSamples.Flow());
+
+        await CreateClient(handler).CreateFlowAsync(
+            GoCardlessSamples.BillingRequestId,
+            "https://shop.example.test/back",
+            new GoCardlessPrefill("payer@example.test", "de"),
+            CancellationToken.None);
+
+        Assert.Equal(
+            "{\"billing_request_flows\":{\"redirect_uri\":\"https://shop.example.test/back\","
+            + "\"exit_uri\":\"https://shop.example.test/back\",\"links\":{\"billing_request\":\"BRQ0000SYNTHETIC1\"},"
+            + "\"language\":\"de\",\"prefilled_customer\":{\"email\":\"payer@example.test\"}}}",
+            Assert.Single(handler.Requests).Body);
+    }
+
+    /// <summary>A payment that saves its method writes the mandate request and the customer link after the payment.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreateBillingRequestAsync_SavePaymentMethod_WritesTheMandateRequestAndTheCustomerLink()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var created = GoCardlessSamples.BillingRequest("pending", null);
+        handler.Reply(HttpMethod.Post, GoCardlessSamples.BillingRequestsPath, HttpStatusCode.Created, created);
+
+        await CreateClient(handler).CreateBillingRequestAsync(
+            Instruction with { SavePaymentMethod = true, CustomerRef = GoCardlessSamples.CustomerId },
+            Euro,
+            false,
+            "key-1",
+            CancellationToken.None);
+
+        Assert.Equal(
+            "{\"billing_requests\":{\"payment_request\":{\"amount\":1050,\"currency\":\"EUR\","
+            + "\"description\":\"Invoice 1\"},\"fallback_enabled\":false,\"metadata\":{\"orderNumber\":\"INV-1\"},"
+            + "\"mandate_request\":{\"currency\":\"EUR\"},\"links\":{\"customer\":\"CU0000SYNTHETIC1\"}}}",
+            Assert.Single(handler.Requests).Body);
+    }
+
+    /// <summary>
+    /// A cancel is sent with the action body, and GoCardless saying the resource can no longer be cancelled is an answer
+    /// of false, while any other refusal is raised.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CancelMandateAsync_Refusals_AreAnAnswerOnlyWhenTheStateForbidsIt()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var path = GoCardlessSamples.MandateCancelPath;
+        handler.Reply(HttpMethod.Post, path, HttpStatusCode.OK, GoCardlessSamples.Mandate("cancelled"));
+        handler.Reply(
+            HttpMethod.Post, path, HttpStatusCode.UnprocessableEntity, GoCardlessSamples.Error("invalid_state"));
+        handler.Reply(
+            HttpMethod.Post, path, HttpStatusCode.Forbidden, GoCardlessSamples.Error("invalid_api_usage"));
+        var client = CreateClient(handler);
+
+        Assert.True(await client.CancelMandateAsync(GoCardlessSamples.MandateId, CancellationToken.None));
+        Assert.False(await client.CancelMandateAsync(GoCardlessSamples.MandateId, CancellationToken.None));
+        var failure = await Assert.ThrowsAsync<GoCardlessApiException>(
+            () => client.CancelMandateAsync(GoCardlessSamples.MandateId, CancellationToken.None));
+
+        Assert.Equal(HttpStatusCode.Forbidden, failure.HttpStatus);
+        Assert.Equal("{\"data\":{}}", handler.Requests[0].Body);
+    }
+
+    /// <summary>
+    /// A mandate payment that meets an idempotency conflict is not read as invalid, and an invalid one is not read as a
+    /// conflict: each takes its own way.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreateMandatePaymentAsync_InvalidAndConflict_TakeTheirOwnWays()
+    {
+        var invalid = new FakeHttpMessageHandler();
+        invalid.Reply(
+            HttpMethod.Post,
+            GoCardlessSamples.PaymentsPath,
+            HttpStatusCode.UnprocessableEntity,
+            GoCardlessSamples.Error("validation_failed", "mandate_is_inactive"));
+        var conflict = new FakeHttpMessageHandler();
+        conflict.Reply(
+            HttpMethod.Post,
+            GoCardlessSamples.PaymentsPath,
+            HttpStatusCode.Conflict,
+            GoCardlessSamples.Error("invalid_api_usage", "idempotent_creation_conflict", GoCardlessSamples.PaymentId));
+        conflict.Reply(
+            HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, GoCardlessSamples.Payment("submitted"));
+
+        var refused = await CreateClient(invalid).CreateMandatePaymentAsync(
+            GoCardlessSamples.MandateId, 1050, Euro, "INV-1", "k", "key-1", CancellationToken.None);
+        var earlier = await CreateClient(conflict).CreateMandatePaymentAsync(
+            GoCardlessSamples.MandateId, 1050, Euro, "INV-1", "k", "key-1", CancellationToken.None);
+
+        Assert.Null(refused);
+        Assert.Equal(GoCardlessSamples.PaymentId, earlier?.Id);
+    }
+
+    /// <summary>The payment list is read with its charge keys and its cursor, and a last page has no cursor.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task ListPaymentsAsync_Page_ReadsTheChargeKeysAndTheCursor()
+    {
+        var handler = new FakeHttpMessageHandler();
+        var first = GoCardlessSamples.PaymentList("\"C1\"", GoCardlessSamples.PaymentObject("confirmed"));
+        var last = GoCardlessSamples.PaymentList("null", GoCardlessSamples.PaymentObject("failed", null, "PM0000B"));
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.PaymentsPath, HttpStatusCode.OK, first);
+        handler.Reply(HttpMethod.Get, GoCardlessSamples.PaymentsPath, HttpStatusCode.OK, last);
+        var client = CreateClient(handler);
+
+        var page = await client.ListPaymentsAsync(GoCardlessSamples.CustomerId, null, CancellationToken.None);
+        var next = await client.ListPaymentsAsync(GoCardlessSamples.CustomerId, "C1", CancellationToken.None);
+
+        Assert.Equal("C1", page.After);
+        Assert.Equal(GoCardlessSamples.ChargeKey, Assert.Single(page.Payments).ChargeKey);
+        Assert.Null(next.After);
+        Assert.Null(Assert.Single(next.Payments).ChargeKey);
+        Assert.Contains("after=C1", handler.Requests[1].Query, StringComparison.Ordinal);
     }
 
     /// <summary>The create-refund body is written with exactly the wire names and shape.</summary>

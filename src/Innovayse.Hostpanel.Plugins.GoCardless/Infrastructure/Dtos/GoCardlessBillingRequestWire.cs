@@ -16,6 +16,6 @@ internal sealed record GoCardlessBillingRequestWire(
     /// <returns>The billing request.</returns>
     public GoCardlessBillingRequest ToDomain()
     {
-        return new GoCardlessBillingRequest(Id, Status, Links?.PaymentRequestPayment);
+        return new GoCardlessBillingRequest(Id, Status, Links?.PaymentRequestPayment, Links?.MandateRequestMandate);
     }
 }

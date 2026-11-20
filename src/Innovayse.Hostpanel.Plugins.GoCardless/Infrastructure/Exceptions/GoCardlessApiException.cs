@@ -68,6 +68,22 @@ internal sealed class GoCardlessApiException : Exception
         && Reason == GoCardlessErrorCodes.ResourceNotFound;
 
     /// <summary>
+    /// Gets a value indicating whether GoCardless judged the request itself invalid: HTTP 422, which is its status for a
+    /// validation failure and for a resource in a state the call cannot act on.
+    /// </summary>
+    public bool IsInvalidRequest => HttpStatus == HttpStatusCode.UnprocessableEntity;
+
+    /// <summary>
+    /// Gets a value indicating whether GoCardless answered that the resource can no longer be cancelled: HTTP 422 or 409
+    /// with the error type or reason that <see cref="GoCardlessErrorCodes"/> names for it. A conflict on an idempotency
+    /// key is not that answer.
+    /// </summary>
+    public bool IsCancellationRefused =>
+        HttpStatus is HttpStatusCode.UnprocessableEntity or HttpStatusCode.Conflict
+        && IdempotentConflictResourceId is null
+        && (ErrorType == GoCardlessErrorCodes.InvalidState || Reason == GoCardlessErrorCodes.CancellationFailed);
+
+    /// <summary>
     /// Gets the id of the resource an earlier call created under the same idempotency key, when this failure is exactly
     /// that conflict (HTTP 409 with the reason that <see cref="GoCardlessErrorCodes"/> names, and an id); otherwise
     /// <see langword="null"/>, which is the case for every other failure.

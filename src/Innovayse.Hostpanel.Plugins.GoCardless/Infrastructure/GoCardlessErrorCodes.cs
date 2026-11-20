@@ -18,6 +18,12 @@ internal static class GoCardlessErrorCodes
     /// </summary>
     public const string IdempotentCreationConflict = "idempotent_creation_conflict";
 
+    /// <summary>The error type GoCardless gives when a resource is not in a state the call can act on.</summary>
+    public const string InvalidState = "invalid_state";
+
+    /// <summary>The error reason GoCardless gives when a resource can no longer be cancelled.</summary>
+    public const string CancellationFailed = "cancellation_failed";
+
     /// <summary>The longest error code in characters that is accepted.</summary>
     private const int MaxLength = 64;
 

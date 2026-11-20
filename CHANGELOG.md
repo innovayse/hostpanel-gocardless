@@ -6,6 +6,23 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0]
+
+The plugin stays on `Hostpanel.Sdk` 3.7.0. The pin moves only when the SDK changes tracked in `innovayse/hostpanel-sdk#95` have been released, because the webhook, the reversal after a paid payment and the retry hook of the issue need them.
+
+### Added
+
+- Saved bank debit mandates. The plugin implements `IStoredCredentialPlugin` and declares the `storedCredentials` capability. A client's GoCardless customer is created once, a payer saves a mandate on the GoCardless hosted pages, the methods are listed with the bank name and the last digits of the account, one can be made the default, and one can be removed. A stored charge takes a payment against the mandate, is pending while the debit is submitted and succeeded once GoCardless confirms it, and can be found again by the host's idempotency key.
+- A payment can save the mandate in the same authorisation: when the host asks to save the payment method, the billing request also asks for a mandate for the host's customer, and the paid status carries it as the saved method.
+- Cancel through `IPaymentCancelPlugin`: a billing request nobody finished is cancelled whole, and a fulfilled one is cancelled through its payment while GoCardless still allows it.
+- Test Connection through `IPluginStatus`, using one read of the creditors. The report is a fixed sentence.
+- The hosted page is prefilled with the payer's e-mail address and the language of the instruction, when it is one GoCardless lists.
+
+### Changed
+
+- A fulfilled billing request that names no payment is now declined, with a warning, instead of staying pending for ever.
+- The README lists what is not done yet and why, and the assumptions to verify in the sandbox now include the new calls.
+
 ## [1.0.1]
 
 ### Changed

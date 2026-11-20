@@ -82,6 +82,49 @@ public sealed class GoCardlessRequestIdsTests
             GoCardlessRequestIds.ForRefund("abc"));
     }
 
+    /// <summary>
+    /// A payment that saves a method for a customer is another request from one that saves nothing, and another
+    /// customer is another request again, while a payment that saves nothing keeps the key it always had.
+    /// </summary>
+    [Fact]
+    public void ForBillingRequest_Customer_IsPartOfTheKeyOnlyWhenGiven()
+    {
+        var plain = GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/b", true);
+        var saving = GoCardlessRequestIds.ForBillingRequest(
+            "INV-1", 1050, "EUR", "https://shop.example.test/b", true, "CU1");
+        var other = GoCardlessRequestIds.ForBillingRequest(
+            "INV-1", 1050, "EUR", "https://shop.example.test/b", true, "CU2");
+
+        Assert.NotEqual(plain, saving);
+        Assert.NotEqual(saving, other);
+        Assert.Equal(
+            plain,
+            GoCardlessRequestIds.ForBillingRequest("INV-1", 1050, "EUR", "https://shop.example.test/b", true, null));
+    }
+
+    /// <summary>The customer and charge keys follow their input and are the digest behind their own prefix.</summary>
+    [Fact]
+    public void ForCustomerAndForCharge_KnownInput_AreTheLowerCaseSha256Digest()
+    {
+        var digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+        Assert.Equal("hostpanel-customer-" + digest, GoCardlessRequestIds.ForCustomer("abc"));
+        Assert.Equal("hostpanel-charge-" + digest, GoCardlessRequestIds.ForCharge("abc"));
+        Assert.NotEqual(GoCardlessRequestIds.ForCustomer("abd"), GoCardlessRequestIds.ForCustomer("abc"));
+        Assert.NotEqual(GoCardlessRequestIds.ForCharge("abd"), GoCardlessRequestIds.ForCharge("abc"));
+    }
+
+    /// <summary>A blank client reference or charge key is refused, since it would protect nothing.</summary>
+    /// <param name="value">The reference or key.</param>
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void ForCustomerAndForCharge_BlankInput_Refuse(string value)
+    {
+        Assert.Throws<ArgumentException>(() => GoCardlessRequestIds.ForCustomer(value));
+        Assert.Throws<ArgumentException>(() => GoCardlessRequestIds.ForCharge(value));
+    }
+
     /// <summary>A blank refund id is refused, since it would protect nothing.</summary>
     /// <param name="refundId">The refund id.</param>
     [Theory]

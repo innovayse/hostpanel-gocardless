@@ -476,6 +476,94 @@ public sealed class GoCardlessCreatePaymentTests
         Assert.Equal(0, harness.Handler.Count(HttpMethod.Post, GoCardlessSamples.FlowsPath));
     }
 
+    /// <summary>Reads the body of the create-flow call a harness received.</summary>
+    /// <param name="harness">The harness.</param>
+    /// <returns>The body as a JSON element.</returns>
+    private static JsonElement FlowBody(GatewayHarness harness)
+    {
+        var body = harness.Handler.Requests.First(r => r.Path == GoCardlessSamples.FlowsPath).Body;
+        return JsonDocument.Parse(body).RootElement.GetProperty("billing_request_flows");
+    }
+
+    /// <summary>The payer's e-mail address and a language GoCardless lists prefill the hosted page.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_EmailAndListedLanguage_PrefillTheFlow()
+    {
+        using var harness = new GatewayHarness();
+        GivenAHostedPage(harness);
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction with { PayerEmail = "payer@example.test", Language = "fr" }, CancellationToken.None);
+
+        var flow = FlowBody(harness);
+        Assert.Equal("fr", flow.GetProperty("language").GetString());
+        Assert.Equal(
+            "payer@example.test", flow.GetProperty("prefilled_customer").GetProperty("email").GetString());
+        Assert.DoesNotContain(
+            harness.Logger.Entries, entry => entry.Message.Contains("payer@example.test", StringComparison.Ordinal));
+    }
+
+    /// <summary>An unknown e-mail address and a language GoCardless does not list send no prefill at all.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_NoEmailAndUnlistedLanguage_SendsNoPrefill()
+    {
+        using var harness = new GatewayHarness();
+        GivenAHostedPage(harness);
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction with { PayerEmail = null, Language = "ru" }, CancellationToken.None);
+
+        var flow = FlowBody(harness);
+        Assert.False(flow.TryGetProperty("language", out _));
+        Assert.False(flow.TryGetProperty("prefilled_customer", out _));
+    }
+
+    /// <summary>
+    /// A payment that saves the method asks for a mandate in the same billing request, for the customer the host named,
+    /// and is a request of its own for the idempotency key.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_SavePaymentMethod_AsksForAMandateForTheCustomer()
+    {
+        using var harness = new GatewayHarness();
+        GivenAHostedPage(harness);
+        using var plain = new GatewayHarness();
+        GivenAHostedPage(plain);
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction with { SavePaymentMethod = true, CustomerRef = GoCardlessSamples.CustomerId },
+            CancellationToken.None);
+        await plain.Gateway.CreatePaymentAsync(Instruction, CancellationToken.None);
+
+        var sent = JsonDocument.Parse(BillingRequestBody(harness)).RootElement.GetProperty("billing_requests");
+        Assert.Equal("EUR", sent.GetProperty("mandate_request").GetProperty("currency").GetString());
+        Assert.Equal(
+            GoCardlessSamples.CustomerId, sent.GetProperty("links").GetProperty("customer").GetString());
+        Assert.Equal(1050, sent.GetProperty("payment_request").GetProperty("amount").GetInt32());
+        var saving = harness.Handler.Requests.First(r => r.Path == GoCardlessSamples.BillingRequestsPath);
+        var other = plain.Handler.Requests.First(r => r.Path == GoCardlessSamples.BillingRequestsPath);
+        Assert.NotEqual(saving.Headers["Idempotency-Key"], other.Headers["Idempotency-Key"]);
+        Assert.DoesNotContain("mandate_request", BillingRequestBody(plain), StringComparison.Ordinal);
+    }
+
+    /// <summary>A payment that saves the method without naming the customer is refused before any call.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_SavePaymentMethodWithoutCustomer_IsRefusedBeforeAnyCall()
+    {
+        using var harness = new GatewayHarness();
+        GivenAHostedPage(harness);
+
+        await Assert.ThrowsAsync<ArgumentException>(
+            () => harness.Gateway.CreatePaymentAsync(
+                Instruction with { SavePaymentMethod = true, CustomerRef = null }, CancellationToken.None));
+
+        Assert.Empty(harness.Handler.Requests);
+    }
+
     /// <summary>A refusal by GoCardless is raised and reveals neither the token nor GoCardless's free text.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]

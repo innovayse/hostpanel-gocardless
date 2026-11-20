@@ -8,8 +8,8 @@
 **Configuration.** The settings are listed below. For how payment gateways are set up and how online payments are confirmed, see the [payment gateway guide](https://hostpanel.innovayse.com/docs/payments/gateways) in the Hostpanel documentation.
 
 A payment gateway plugin for [Hostpanel](https://github.com/innovayse/hostpanel), owned and published by Innovayse. Clients pay an invoice on GoCardless's own hosted pages,
-by instant bank payment or, when the bank cannot do that and the fallback is on, by bank debit. The plugin reports the payment's state to the host and refunds a settled payment
-on request. It is an external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
+by instant bank payment or, when the bank cannot do that and the fallback is on, by bank debit. The plugin reports the payment's state to the host, refunds a settled payment
+on request, cancels a payment that has not settled, keeps a client's bank debit mandate as a saved method that the host can charge later, and tells the host whether the access token works. It is an external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
 
 - Plugin id: `gocardless`, type `Payment`, manifest version 2.
 - SDK: `Hostpanel.Sdk` **3.7.0** from nuget.org, pinned in `Directory.Packages.props`.
@@ -21,10 +21,18 @@ on request. It is an external plugin: a separate .NET class library that referen
 
 | Host operation | GoCardless API | Notes |
 |---|---|---|
-| Start a payment | `POST /billing_requests`, then `POST /billing_request_flows` | A billing request with one payment request (the amount as a whole number of minor units, the currency, a description that is the invoice text or else the order number, cut to 100 characters, a limit the plugin chose because the API reference states none) and `fallback_enabled` from the setting, with the order number in `metadata`. The flow sends the payer back to the host's return address when it ends and when there is no way forward in it. The payer is redirected to the flow's `authorisation_url`, and only an `https` address on exactly the hosted page host of the configured environment (`pay.gocardless.com` live, `pay-sandbox.gocardless.com` sandbox) is ever returned to the host. The return address must be an absolute `https` address. The billing request id is the gateway order id. The billing request's `Idempotency-Key` is a digest of the order number, amount, currency, return address and fallback choice: a retry meets its own earlier billing request (GoCardless answers `409 idempotent_creation_conflict` naming it, and the plugin reads that billing request), and a changed request never gets an earlier one back. The flow takes no idempotency key. The language of the instruction is not sent. |
+| Start a payment | `POST /billing_requests`, then `POST /billing_request_flows` | A billing request with one payment request (the amount as a whole number of minor units, the currency, a description that is the invoice text or else the order number, cut to 100 characters, a limit the plugin chose because the API reference states none) and `fallback_enabled` from the setting, with the order number in `metadata`. The flow sends the payer back to the host's return address when it ends and when there is no way forward in it. The payer is redirected to the flow's `authorisation_url`, and only an `https` address on exactly the hosted page host of the configured environment (`pay.gocardless.com` live, `pay-sandbox.gocardless.com` sandbox) is ever returned to the host. The return address must be an absolute `https` address. The billing request id is the gateway order id. The billing request's `Idempotency-Key` is a digest of the order number, amount, currency, return address and fallback choice: a retry meets its own earlier billing request (GoCardless answers `409 idempotent_creation_conflict` naming it, and the plugin reads that billing request), and a changed request never gets an earlier one back. The flow takes no idempotency key. The payer's e-mail address goes to the flow as `prefilled_customer.email` and the language as `language`, only when it is one of `da`, `de`, `en`, `es`, `fr`, `it`, `nb`, `pt`, `sl`, `sv`; any other language is left out so the page keeps its default. The e-mail address is never logged. When the host asks to save the payment method, the billing request also carries a `mandate_request` in the same currency and `links.customer`, and the key digest includes that customer. |
 | Read the status | `GET /billing_requests/{id}`, then `GET /payments/{id}` | See "Payment states" below. A billing request GoCardless says does not exist (HTTP 404 with the error type `invalid_api_usage` and the reason `resource_not_found`) is `Declined`; any other 404, such as one from a proxy, is raised. It stays `Declined` unless the token of the other mode is saved and knows it: then the plugin raises a clear mode mismatch error, because the payment was made in the other mode. Every other refusal (401, 403, 422, 429) and an outage are raised, never read as a state, so the host asks again. |
 | Refund | `GET` billing request, `GET` payment, then `POST /refunds` (and `GET /refunds?payment=` on a retry) | Full or partial, only for a `confirmed` or `paid_out` payment. See "Refunds" below. |
-| Cancel | not supported | The plugin does not implement `IPaymentCancelPlugin`. |
+| Cancel | `GET /billing_requests/{id}`, then `POST /billing_requests/{id}/actions/cancel` or `GET /payments/{id}` and `POST /payments/{id}/actions/cancel` | `IPaymentCancelPlugin`. A `pending` or `ready_to_fulfil` billing request is cancelled whole. A fulfilled one is cancelled through its payment, and only while the payment is `pending_submission`. Money that is submitted, collected or finished is `NotCancellable` and a refund is the way back. A cancelled billing request or payment answers `AlreadyCancelled`. A refusal of the state (HTTP 422 or 409 with `invalid_state` or `cancellation_failed`) is `NotCancellable`; every other failure is raised. |
+| Test Connection | `GET /creditors?limit=1` | `IPluginStatus`. Healthy when the token is accepted, degraded when GoCardless rate limits the call, unavailable when it refuses the token (401 or 403) or cannot be reached. The report is a fixed sentence and never carries a token or GoCardless's words. Incomplete settings are reported without a call. |
+| Create the customer | `POST /customers` | `IStoredCredentialPlugin.EnsureCustomerAsync`. The host's client reference goes in `metadata` and the e-mail address when there is one; the name is left to the hosted page. The key is a digest of the client reference, and a repeat reads the customer GoCardless names in its `idempotent_creation_conflict` answer. |
+| Save a method | `POST /billing_requests` with only a `mandate_request` and `links.customer`, then `POST /billing_request_flows` | `BeginSaveMethodAsync` in redirect mode. The billing request id is the session id. No idempotency key, because every attempt is its own billing request. |
+| Finish saving | `GET /billing_requests/{id}`, `GET /mandates/{id}`, `GET /customer_bank_accounts?customer=` | `CompleteSaveMethodAsync`. A fulfilled billing request with a mandate that can be charged is the saved method; anything else (still open, cancelled, unknown to GoCardless, a mandate that failed) is `Saved = false`, so asking again gives the same answer. |
+| List methods | `GET /mandates?customer=`, `GET /customer_bank_accounts?customer=`, `GET /customers/{id}` | A mandate that is `pending_submission`, `submitted` or `active` is a method. The bank name is the brand and the last digits of the account number are `Last4`; a bank account does not expire, so the expiry month and year are 0. The default is the mandate kept in the customer's metadata, else the first one the list gives. Only the first 500 mandates and bank accounts are read. |
+| Default, remove | `PUT /customers/{id}`, `POST /mandates/{id}/actions/cancel` | The default is kept as `defaultMandate` in the customer's metadata. A mandate is read first and only touched when it belongs to the customer, so one client's method can never act on another's. Removing a mandate that can no longer be charged does nothing. |
+| Charge a method | `GET /mandates/{id}`, then `POST /payments` | The mandate must be the customer's and able to be charged. The payment carries the amount, currency, the invoice reference as `description`, `links.mandate`, the host's key in `metadata.chargeKey` and a digest of that key as `Idempotency-Key`. A payment GoCardless accepts is `Pending` while it is submitted, and `Succeeded` once it is `confirmed` or `paid_out`. An HTTP 422 answer is `Declined`; a rate limit, an outage and a timeout are raised, because the outcome is not known. Only the currency the plugin is set to charge in is charged. |
+| Find a charge | `GET /payments?customer=&limit=500` | The payments of the customer are read newest first, following `after`, and the one whose `metadata.chargeKey` is the host's key is mapped like any payment. At most ten pages are read; a customer with more payments than that gets an exception instead of "not found". |
 
 Amounts: GoCardless takes and reports whole numbers of the currency's minor unit that fit a 32-bit integer, which is the host's own unit, so nothing is converted or rounded. An amount that is zero,
 negative or above 2147483647 is refused before any call, and a reported amount outside that range is never read as paid.
@@ -50,7 +58,9 @@ The billing request comes first: `pending`, `ready_to_fulfil`, `fulfilling` and 
 
 A `Paid` answer carries the payment id as transaction id, the amount in minor units and the numeric currency, which the host compares with the invoice, and only when the answer checks out:
 the billing request and the payment answered are the ones asked for, the currency is one the plugin knows (EUR or GBP) and the amount is a known positive number. Anything else that says `confirmed` or `paid_out`,
-and an answer for another billing request or payment, is `Pending` and logs a warning, so it credits nothing. A fulfilled billing request that names no payment is `Pending` with a warning.
+and an answer for another billing request or payment, is `Pending` and logs a warning, so it credits nothing. A fulfilled billing request that names no payment is `Declined` with a warning: GoCardless has the status `fulfilling` for the time it is still creating the payment, so a fulfilled request with no payment will never get one.
+
+When a paid billing request also created a mandate (the payer chose to save the method), the status carries it as `SavedMethod`. A mandate that cannot be read never fails the payment: it is logged and no method is reported.
 
 Status words are read by exact match with the snake case spelling GoCardless documents; a word with another case, a sign, spaces, a number or a list of words is unknown and so `Pending`.
 
@@ -92,8 +102,16 @@ The sandbox host never receives the live token and the live host never receives 
 
 ## No webhook
 
-The plugin has no webhook route, no capability and no external origin. The SDK gives a callback no way to settle a payment, so such an endpoint would only cost a call to GoCardless for every anonymous request and change nothing.
-Payments settle through `GetStatusAsync`, which the host's reconciliation polls and which always reads GoCardless's own state.
+The plugin has no webhook route and no external origin, and declares one capability, `storedCredentials`. The SDK gives a callback no way to settle a payment or to tell the host that an order changed, so such an endpoint would only cost a call to GoCardless for every anonymous request and change nothing.
+Payments settle through `GetStatusAsync`, which the host's reconciliation polls and which always reads GoCardless's own state. A Direct Debit that fails days after it was submitted, and a failure after a payment was reported paid, are seen only when the host asks again.
+
+## Not done yet
+
+- Webhook events for payments, mandates, refunds and billing requests, a reversal state after `Paid` and a hook to retry a failed debit (`POST /payments/{id}/actions/retry`) need an SDK change, tracked in `innovayse/hostpanel-sdk#95`.
+- A requested charge date on a stored charge, and fee and payout fields on the status (`GET /payouts`, `GET /payout_items`), need the same SDK change.
+- Other currencies than the one currency setting. The host asks `AcceptsCurrency` for hosted payments and stored charges alike, and `CreatePaymentAsync` is given no currency, so widening it would let an invoice in another currency be charged in the configured one. It needs an SDK change that tells the two apart.
+- GoCardless `instalment_schedules` for pre-agreed split payments, because the SDK has no contract for them. `subscriptions` are not used on purpose: the host owns the billing cycle and would bill twice.
+- The shared reading of the mode, currency and token prefix is still in the plugin, because the SDK has no shared helper for it yet.
 
 ## Assumptions to verify in the sandbox
 
@@ -108,6 +126,15 @@ These follow GoCardless's published API reference and client libraries and have 
 - The refunds list can be filtered by `payment` and returns the `metadata` of each refund, and a refund answers its `status` with one of the words listed above.
 - Refunds are enabled on the GoCardless account that the token belongs to, and the creditor has enough balance for them.
 - The sandbox moves a payment to `confirmed` without waiting days, as a real bank debit would.
+- A billing request with both a `payment_request` and a `mandate_request` is accepted for GBP and EUR, and its fulfilled form names both `links.payment_request_payment` and `links.mandate_request_mandate`.
+- A billing request with only a `mandate_request` and `links.customer` is accepted without a scheme, and the hosted page lets the payer's bank decide it.
+- A `POST` to an action such as `/actions/cancel` takes the body `{"data":{}}`, and a cancel of something that can no longer be cancelled answers HTTP 422 or 409 with the error type `invalid_state` or the reason `cancellation_failed`.
+- `GET /mandates` and `GET /payments` return the newest resource first, and a `limit` of 500 is accepted.
+- A payment can be created against a mandate that is `pending_submission` or `submitted`, and an invalid payment answers HTTP 422 (for example with the reason `mandate_is_inactive`).
+- A `PUT /customers/{id}` with only `metadata` is accepted, and it may replace the whole metadata object, which is why the default mandate is the only member written there after the customer is created.
+- The `language` of a billing request flow takes the codes `da`, `de`, `en`, `es`, `fr`, `it`, `nb`, `pt`, `sl` and `sv`. GoCardless lists these as customer languages for its CSV import; the API reference only says ISO 639-1.
+- A `PUT` of `metadata` on a mandate merges the given members into the existing metadata rather than replacing the whole object.
+- `GET /creditors` is readable with every access token that can create a billing request.
 - A payment request description of up to 100 characters is accepted.
 - Instant bank payments reach `confirmed` (the status the plugin treats as collected) rather than stopping at `submitted`.
 

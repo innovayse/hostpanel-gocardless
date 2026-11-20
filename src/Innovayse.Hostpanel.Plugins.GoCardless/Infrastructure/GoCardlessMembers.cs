@@ -18,6 +18,57 @@ internal static class GoCardlessMembers
     /// <summary>The member that wraps a refund in a body and an answer, and holds the refunds of a list.</summary>
     public const string Refunds = "refunds";
 
+    /// <summary>The member that wraps a customer in a body and in an answer.</summary>
+    public const string Customers = "customers";
+
+    /// <summary>The member that wraps a mandate in an answer, and holds the mandates of a list.</summary>
+    public const string Mandates = "mandates";
+
+    /// <summary>The member that holds the customer bank accounts of a list.</summary>
+    public const string CustomerBankAccounts = "customer_bank_accounts";
+
+    /// <summary>The collection of creditors, the cheapest authenticated read.</summary>
+    public const string Creditors = "creditors";
+
+    /// <summary>The link from a billing request to its customer, and the query key that filters by customer.</summary>
+    public const string Customer = "customer";
+
+    /// <summary>The link from a payment to the mandate it is taken against.</summary>
+    public const string Mandate = "mandate";
+
+    /// <summary>The part of a billing request that sets up a mandate.</summary>
+    public const string MandateRequest = "mandate_request";
+
+    /// <summary>The link from a billing request to the mandate created from its mandate request.</summary>
+    public const string MandateRequestMandate = "mandate_request_mandate";
+
+    /// <summary>The link from a mandate to the bank account it debits.</summary>
+    public const string CustomerBankAccount = "customer_bank_account";
+
+    /// <summary>The name of the bank of a bank account.</summary>
+    public const string BankName = "bank_name";
+
+    /// <summary>The last digits of the number of a bank account.</summary>
+    public const string AccountNumberEnding = "account_number_ending";
+
+    /// <summary>The e-mail address of a customer.</summary>
+    public const string Email = "email";
+
+    /// <summary>The language of the hosted page.</summary>
+    public const string Language = "language";
+
+    /// <summary>The customer details a hosted page is prefilled with.</summary>
+    public const string PrefilledCustomer = "prefilled_customer";
+
+    /// <summary>The metadata member that carries the host's client reference on a customer.</summary>
+    public const string ClientReference = "clientReference";
+
+    /// <summary>The metadata member that carries the id of the customer's default mandate.</summary>
+    public const string DefaultMandate = "defaultMandate";
+
+    /// <summary>The metadata member that carries the host's idempotency key on a stored charge.</summary>
+    public const string ChargeKey = "chargeKey";
+
     /// <summary>The identifier of a resource.</summary>
     public const string Id = "id";
 
