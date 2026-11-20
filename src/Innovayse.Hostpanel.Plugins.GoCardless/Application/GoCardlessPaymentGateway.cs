@@ -1,6 +1,8 @@
 using Hostpanel.Sdk.Base;
 using Hostpanel.Sdk.Plugins.Enums;
+using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Innovayse.Hostpanel.Plugins.GoCardless.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain.Enums;
@@ -19,10 +21,15 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Application;
 /// as a bank debit. The plugin reads the payment's state when the host asks for the status and refunds a settled
 /// payment on request. A bank debit settles days after it is created, so a payment is reported as paid only once
 /// GoCardless confirms it or has paid it out. The plugin has no webhook: the SDK gives a callback no way to settle a
-/// payment, so settlement is the host's polling of <see cref="GetStatusAsync"/>, which always reads GoCardless's own
-/// state. Configured from the admin Integrations page through the <c>integration:gocardless:*</c> settings.
+/// payment, so settlement is the host's polling of <see cref="GetStatusAsync(string, CancellationToken)"/>, which
+/// always reads GoCardless's own state. Beside the hosted payment it keeps a Direct Debit mandate of a client as a
+/// stored method (<see cref="IStoredCredentialPlugin"/>), either saved on its own or together with the first payment,
+/// and charges it later; it cancels a payment that has not settled (<see cref="IPaymentCancelPlugin"/>) and tells the
+/// host whether the access token works (<see cref="IPluginStatus"/>). Configured from the admin Integrations page
+/// through the <c>integration:gocardless:*</c> settings.
 /// </summary>
-public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugin
+public sealed class GoCardlessPaymentGateway
+    : PaymentGatewayBase, IPaymentPlugin, IStoredCredentialPlugin, IPaymentCancelPlugin, IPluginStatus
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "gocardless";
@@ -90,19 +97,14 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// GoCardless named a payer address that is not its own hosted page, which is never followed.
     /// </exception>
     /// <exception cref="Exception">
-    /// A failure of the GoCardless call: GoCardless refused it, answered unreadably or from another address, or could
-    /// not be reached in time.
+    /// A failure of the GoCardless call: GoCardless refused it, answered unreadably or
+    /// from another address, or could not be reached in time.
     /// </exception>
     public async Task<PaymentSession> CreatePaymentAsync(PaymentInstruction instruction, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(instruction);
 
-        // https only: the payer is sent back to this address, so it must not travel in clear.
-        if (!Uri.TryCreate(instruction.ReturnUrl, UriKind.Absolute, out var returnUri)
-            || returnUri.Scheme != Uri.UriSchemeHttps)
-        {
-            throw new ArgumentException("The return URL must be an absolute https address.", nameof(instruction));
-        }
+        RequireHttpsReturnUrl(instruction.ReturnUrl, nameof(instruction));
 
         var currency = ConfiguredCurrency();
         var fallback = ConfiguredBankDebitFallback();
@@ -110,7 +112,12 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
         var client = CreateClient(mode);
 
         var key = GoCardlessRequestIds.ForBillingRequest(
-            instruction.OrderNumber, instruction.AmountMinor, currency.Alpha, instruction.ReturnUrl, fallback);
+            instruction.OrderNumber,
+            instruction.AmountMinor,
+            currency.Alpha,
+            instruction.ReturnUrl,
+            fallback,
+            instruction.SavePaymentMethod ? instruction.CustomerRef : null);
         var billingRequest = await client.CreateBillingRequestAsync(instruction, currency, fallback, key, ct);
         if (string.IsNullOrEmpty(billingRequest.Id))
         {
@@ -118,20 +125,139 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
                 GoCardlessOperations.CreateBillingRequest, GoCardlessFailureKind.UnreadableBody);
         }
 
-        var hostedPage = await client.CreateFlowAsync(billingRequest.Id, instruction.ReturnUrl, ct);
-
-        if (hostedPage is null)
-        {
-            throw new GoCardlessApiException(GoCardlessOperations.CreateFlow, GoCardlessFailureKind.UnreadableBody);
-        }
-
-        // The payer is sent to whatever address GoCardless names, so only a hosted page of this environment passes.
-        if (!GoCardlessHosts.IsHostedPageUrl(mode, hostedPage))
-        {
-            throw new GoCardlessRejectedException(GoCardlessRejection.ForeignHostedPage);
-        }
-
+        var prefill = GoCardlessPrefill.From(instruction.PayerEmail, instruction.Language);
+        var hostedPage = await OpenHostedPageAsync(client, mode, billingRequest.Id, instruction.ReturnUrl, prefill, ct);
         return new PaymentSession(billingRequest.Id, hostedPage);
+    }
+
+    /// <inheritdoc/>
+    public async Task<CredentialCustomerResult> EnsureCustomerAsync(
+        CredentialCustomerContext context, CancellationToken ct)
+    {
+        return await new GoCardlessStoredMethods(CreateClient()).EnsureCustomerAsync(context, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The session is a billing request that asks only for a mandate, completed by the payer on GoCardless's hosted
+    /// pages, so the mode is <see cref="SaveMethodMode.Redirect"/>. The billing request id is the session id.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The customer is blank or the return URL is not an absolute https
+    /// address.</exception>
+    /// <exception cref="GoCardlessRejectedException">
+    /// GoCardless named a payer address that is not its own hosted page, which is never followed.
+    /// </exception>
+    public async Task<SaveMethodSession> BeginSaveMethodAsync(SaveMethodContext context, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentException.ThrowIfNullOrWhiteSpace(context.CustomerRef);
+        RequireHttpsReturnUrl(context.ReturnUrl, nameof(context));
+
+        var currency = ConfiguredCurrency();
+        var mode = ConfiguredMode();
+        var client = CreateClient(mode);
+
+        var billingRequest = await client.CreateMandateRequestAsync(context.CustomerRef, currency, ct);
+        if (string.IsNullOrEmpty(billingRequest.Id))
+        {
+            throw new GoCardlessApiException(
+                GoCardlessOperations.CreateMandateRequest, GoCardlessFailureKind.UnreadableBody);
+        }
+
+        var hostedPage = await OpenHostedPageAsync(
+            client, mode, billingRequest.Id, context.ReturnUrl, GoCardlessPrefill.None, ct);
+        return new SaveMethodSession(billingRequest.Id, SaveMethodMode.Redirect, null, hostedPage);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A session GoCardless does not know is answered as nothing saved, like an abandoned one, so completing a session
+    /// again never throws for a session that is gone.
+    /// </remarks>
+    public async Task<SavedMethodResult> CompleteSaveMethodAsync(string sessionId, CancellationToken ct)
+    {
+        try
+        {
+            return await new GoCardlessStoredMethods(CreateClient()).CompleteAsync(sessionId, ct);
+        }
+        catch (GoCardlessApiException ex) when (ex.IsResourceNotFound)
+        {
+            return GoCardlessStoredMethods.NothingSaved;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// A debit is submitted to the banks and settles days later, so a charge that GoCardless has accepted is
+    /// <see cref="StoredChargeOutcome.Pending"/> and the host resolves it through
+    /// <see cref="FindChargeAsync(string, string, CancellationToken)"/>. The charge is only ever in the currency the
+    /// plugin is set to charge in.
+    /// </remarks>
+    /// <exception cref="ArgumentException">The currency of the charge is not the one the plugin charges in.</exception>
+    public async Task<StoredChargeResult> ChargeAsync(StoredChargeInstruction instruction, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(instruction);
+        var currency = ConfiguredCurrency();
+        if (!string.Equals(instruction.Currency, currency.Numeric, StringComparison.Ordinal))
+        {
+            throw new ArgumentException(
+                "The charge is not in the currency this plugin is set to charge in.", nameof(instruction));
+        }
+
+        return await new GoCardlessStoredCharges(CreateClient(), Logger).ChargeAsync(instruction, currency, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<StoredChargeLookup> FindChargeAsync(
+        string customerRef, string idempotencyKey, CancellationToken ct)
+    {
+        return await new GoCardlessStoredCharges(CreateClient(), Logger).FindAsync(customerRef, idempotencyKey, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<IReadOnlyList<SavedMethod>> ListMethodsAsync(string customerRef, CancellationToken ct)
+    {
+        return await new GoCardlessStoredMethods(CreateClient()).ListAsync(customerRef, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task SetDefaultMethodAsync(string customerRef, string methodRef, CancellationToken ct)
+    {
+        await new GoCardlessStoredMethods(CreateClient()).SetDefaultAsync(customerRef, methodRef, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task RemoveMethodAsync(string customerRef, string methodRef, CancellationToken ct)
+    {
+        await new GoCardlessStoredMethods(CreateClient()).RemoveAsync(customerRef, methodRef, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<PaymentCancelResult> CancelPaymentAsync(string gatewayOrderId, CancellationToken ct)
+    {
+        return await new GoCardlessCancellation(CreateClient()).CancelAsync(gatewayOrderId, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// One cheap authenticated read of GoCardless, which says whether the token of the configured mode is accepted.
+    /// Settings that are incomplete are reported without a call. The report carries a fixed sentence and never a token
+    /// or a response body.
+    /// </remarks>
+    public async Task<PluginStatusReport> GetStatusAsync(CancellationToken ct)
+    {
+        IGoCardlessApi client;
+        try
+        {
+            client = CreateClient();
+        }
+        catch (InvalidOperationException)
+        {
+            // The message names the setting, and the report words the same thing for the administrator.
+            return GoCardlessConnectionReports.NotConfigured;
+        }
+
+        return GoCardlessConnectionReports.From(await client.CheckConnectionAsync(ct));
     }
 
     /// <inheritdoc/>
@@ -139,8 +265,9 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// GoCardless does not know the billing request under the token of the mode, but does under the other mode's token.
     /// </exception>
     /// <exception cref="Exception">
-    /// A failure of the GoCardless call, or of the look under the other mode's token: a refusal for a reason other than
-    /// a missing billing request, or GoCardless could not be reached in time. It is never read as declined.
+    /// A failure of the GoCardless call, or of the look under the other mode's token: a
+    /// refusal for a reason other than a missing billing request, or GoCardless could not be reached in time. It is
+    /// never read as declined.
     /// </exception>
     public async Task<GatewayPaymentStatus> GetStatusAsync(string gatewayOrderId, CancellationToken ct)
     {
@@ -199,9 +326,9 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// it is never reported as done.
     /// </exception>
     /// <exception cref="Exception">
-    /// A failure of the GoCardless call: GoCardless refused the refund, or could not be reached in time. A refund
-    /// request that timed out may still have been made, so it is raised, and the host's retry finds it through the
-    /// refunded total.
+    /// A failure of the GoCardless call: GoCardless refused the refund, or could not be
+    /// reached in time. A refund request that timed out may still have been made, so it is raised, and the host's retry
+    /// finds it through the refunded total.
     /// </exception>
     public async Task<string> RefundAsync(RefundInstruction instruction, CancellationToken ct)
     {
@@ -257,7 +384,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <summary>Tells whether a refund status is one that moves, or has moved, money back.</summary>
     /// <param name="status">The parsed refund status.</param>
     /// <returns>
-    /// <see langword="false"/> for a cancelled, bounced, returned or unknown status, which is never reported as done.
+    /// <see langword="false"/> for a cancelled, bounced, returned or unknown status, which is never reported
+    /// as done.
     /// </returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="status"/> is not a defined status.</exception>
     private static bool IsAccepted(GoCardlessRefundStatus status)
@@ -313,7 +441,9 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
     /// <param name="requestedId">The billing request id the host asked about.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <returns>
-    /// Declined for a cancelled billing request, the state of the payment for a fulfilled one, otherwise pending.
+    /// Declined for a cancelled billing request and for a fulfilled one that names no payment, the state of
+    /// the payment for a fulfilled one that does (with the saved method when the payment is paid and kept one),
+    /// otherwise pending.
     /// </returns>
     /// <exception cref="GoCardlessApiException">
     /// GoCardless refused the payment read or could not be reached.
@@ -345,17 +475,100 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
                 throw new ArgumentOutOfRangeException(nameof(billingRequest), "Unknown billing request status.");
         }
 
+        // GoCardless has a status of its own for the time it is still creating the payment (fulfilling), so a fulfilled
+        // billing request with no payment will never get one: no money can arrive, and waiting would keep the invoice
+        // open for ever.
         if (string.IsNullOrEmpty(billingRequest.PaymentId))
         {
             Logger.LogWarning(
                 "GoCardless billing request {BillingRequestId} is fulfilled but names no payment, "
-                + "so it is reported as pending",
+                + "so it is reported as declined",
                 requestedId);
-            return new GatewayPaymentStatus(GatewayPaymentState.Pending, null, billingRequest.Status);
+            return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, billingRequest.Status);
         }
 
         var payment = await client.GetPaymentAsync(billingRequest.PaymentId, ct);
-        return GoCardlessPaymentStatusMapper.Map(payment, billingRequest.PaymentId, Logger);
+        var status = GoCardlessPaymentStatusMapper.Map(payment, billingRequest.PaymentId, Logger);
+        if (status.State != GatewayPaymentState.Paid || string.IsNullOrEmpty(billingRequest.MandateId))
+        {
+            return status;
+        }
+
+        return status with { SavedMethod = await ReadSavedMethodAsync(client, billingRequest.MandateId, ct) };
+    }
+
+    /// <summary>
+    /// Reads the mandate a paid billing request saved. A method that cannot be read never fails the payment, which is
+    /// paid whether or not a method was kept: the payer can save one again, so the failure is logged and no method is
+    /// reported.
+    /// </summary>
+    /// <param name="client">The client to read with.</param>
+    /// <param name="mandateId">The mandate id the billing request names.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The method, or <see langword="null"/> when the mandate cannot be charged or cannot be read.</returns>
+    private async Task<SavedMethod?> ReadSavedMethodAsync(IGoCardlessApi client, string mandateId, CancellationToken ct)
+    {
+        try
+        {
+            return await new GoCardlessStoredMethods(client).ReadMethodAsync(mandateId, ct);
+        }
+        catch (GoCardlessApiException ex)
+        {
+            Logger.LogWarning(
+                "GoCardless mandate {MandateId} was saved with a payment but could not be read ({Kind}), "
+                + "so no method is reported",
+                mandateId,
+                ex.Kind);
+            return null;
+        }
+    }
+
+    /// <summary>Checks that a return address is absolute and https, because the payer is sent back to it.</summary>
+    /// <param name="returnUrl">The return address.</param>
+    /// <param name="paramName">The name of the argument that holds it, for the exception.</param>
+    /// <exception cref="ArgumentException">The return URL is not an absolute https address.</exception>
+    private static void RequireHttpsReturnUrl(string returnUrl, string paramName)
+    {
+        // https only: the payer is sent back to this address, so it must not travel in clear.
+        if (!Uri.TryCreate(returnUrl, UriKind.Absolute, out var returnUri) || returnUri.Scheme != Uri.UriSchemeHttps)
+        {
+            throw new ArgumentException("The return URL must be an absolute https address.", paramName);
+        }
+    }
+
+    /// <summary>Opens the hosted page flow of a billing request and checks where it sends the payer.</summary>
+    /// <param name="client">The client to ask with.</param>
+    /// <param name="mode">The mode, which decides the hosted page host that is accepted.</param>
+    /// <param name="billingRequestId">The billing request id.</param>
+    /// <param name="returnUrl">The address the payer is returned to.</param>
+    /// <param name="prefill">What the page is prefilled with.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The hosted page address, which is a page of the configured environment.</returns>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or named no address.</exception>
+    /// <exception cref="GoCardlessRejectedException">
+    /// GoCardless named an address that is not its own hosted page, which is never followed.
+    /// </exception>
+    private static async Task<string> OpenHostedPageAsync(
+        IGoCardlessApi client,
+        GoCardlessMode mode,
+        string billingRequestId,
+        string returnUrl,
+        GoCardlessPrefill prefill,
+        CancellationToken ct)
+    {
+        var hostedPage = await client.CreateFlowAsync(billingRequestId, returnUrl, prefill, ct);
+        if (hostedPage is null)
+        {
+            throw new GoCardlessApiException(GoCardlessOperations.CreateFlow, GoCardlessFailureKind.UnreadableBody);
+        }
+
+        // The payer is sent to whatever address GoCardless names, so only a hosted page of this environment passes.
+        if (!GoCardlessHosts.IsHostedPageUrl(mode, hostedPage))
+        {
+            throw new GoCardlessRejectedException(GoCardlessRejection.ForeignHostedPage);
+        }
+
+        return hostedPage;
     }
 
     /// <summary>
@@ -579,7 +792,8 @@ public sealed class GoCardlessPaymentGateway : PaymentGatewayBase, IPaymentPlugi
 
     /// <summary>Reads the <c>bank_debit_fallback</c> setting; an empty one means the fallback is on.</summary>
     /// <returns>
-    /// <see langword="true"/> when a payer whose bank cannot do an instant bank payment may pay by bank debit.
+    /// <see langword="true"/> when a payer whose bank cannot do an instant bank payment may pay by bank
+    /// debit.
     /// </returns>
     /// <exception cref="InvalidOperationException">
     /// The setting holds something other than <c>true</c> or <c>false</c>.

@@ -37,6 +37,22 @@ internal static class GoCardlessStatusWords
             ["cancelled"] = GoCardlessBillingRequestStatus.Cancelled,
         };
 
+    /// <summary>The member of each mandate status for the exact word GoCardless sends.</summary>
+    private static readonly IReadOnlyDictionary<string, GoCardlessMandateStatus> MandateWords =
+        new Dictionary<string, GoCardlessMandateStatus>(StringComparer.Ordinal)
+        {
+            ["pending_customer_approval"] = GoCardlessMandateStatus.PendingCustomerApproval,
+            ["pending_submission"] = GoCardlessMandateStatus.PendingSubmission,
+            ["submitted"] = GoCardlessMandateStatus.Submitted,
+            ["active"] = GoCardlessMandateStatus.Active,
+            ["suspended_by_payer"] = GoCardlessMandateStatus.SuspendedByPayer,
+            ["failed"] = GoCardlessMandateStatus.Failed,
+            ["cancelled"] = GoCardlessMandateStatus.Cancelled,
+            ["expired"] = GoCardlessMandateStatus.Expired,
+            ["consumed"] = GoCardlessMandateStatus.Consumed,
+            ["blocked"] = GoCardlessMandateStatus.Blocked,
+        };
+
     /// <summary>The member of each refund status for the exact word GoCardless sends.</summary>
     private static readonly IReadOnlyDictionary<string, GoCardlessRefundStatus> RefundWords =
         new Dictionary<string, GoCardlessRefundStatus>(StringComparer.Ordinal)
@@ -79,6 +95,15 @@ internal static class GoCardlessStatusWords
     public static GoCardlessRefundStatus Parse(string? raw, GoCardlessRefundStatus unknown)
     {
         return Read(RefundWords, raw, unknown);
+    }
+
+    /// <summary>Reads a mandate status word, by the same exact match as a payment status word.</summary>
+    /// <param name="raw">The status word as GoCardless sent it; may be <see langword="null"/>.</param>
+    /// <param name="unknown">The member to answer for a word that is not understood.</param>
+    /// <returns>The member that names the word, or <paramref name="unknown"/>.</returns>
+    public static GoCardlessMandateStatus Parse(string? raw, GoCardlessMandateStatus unknown)
+    {
+        return Read(MandateWords, raw, unknown);
     }
 
     /// <summary>Looks a word up in the table of one enum.</summary>

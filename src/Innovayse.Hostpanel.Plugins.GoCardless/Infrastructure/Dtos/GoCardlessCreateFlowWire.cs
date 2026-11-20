@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 
 namespace Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Dtos;
 
@@ -14,10 +15,15 @@ internal sealed record GoCardlessCreateFlowWire(
     /// </summary>
     /// <param name="billingRequestId">The billing request id.</param>
     /// <param name="returnUrl">The address the payer is returned to.</param>
+    /// <param name="prefill">
+    /// What the page is prefilled with; a member the prefill does not carry is left out of the body.
+    /// </param>
     /// <returns>The body.</returns>
-    public static GoCardlessCreateFlowWire From(string billingRequestId, string returnUrl)
+    public static GoCardlessCreateFlowWire From(string billingRequestId, string returnUrl, GoCardlessPrefill prefill)
     {
-        var flow = new GoCardlessNewFlowWire(returnUrl, returnUrl, new GoCardlessFlowLinksWire(billingRequestId));
+        var customer = prefill.Email is null ? null : new GoCardlessPrefilledCustomerWire(prefill.Email);
+        var flow = new GoCardlessNewFlowWire(
+            returnUrl, returnUrl, new GoCardlessFlowLinksWire(billingRequestId), prefill.Language, customer);
         return new GoCardlessCreateFlowWire(flow);
     }
 }

@@ -1,6 +1,7 @@
 using System.Net;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Payment;
+using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Configuration;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions;
 using Innovayse.Hostpanel.Plugins.GoCardless.Infrastructure.Exceptions.Enums;
@@ -175,10 +176,13 @@ public sealed class GoCardlessGetStatusTests
         Assert.Equal(GatewayPaymentState.Declined, status.State);
     }
 
-    /// <summary>A fulfilled billing request that names no payment is pending with a warning, never paid.</summary>
+    /// <summary>
+    /// A fulfilled billing request that names no payment will never get one, so it is declined with a warning, never
+    /// paid and never left pending for ever.
+    /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
-    public async Task GetStatusAsync_FulfilledWithoutPayment_ReportsPendingWithWarning()
+    public async Task GetStatusAsync_FulfilledWithoutPayment_ReportsDeclinedWithWarning()
     {
         using var harness = new GatewayHarness();
         var billingRequest = GoCardlessSamples.BillingRequest("fulfilled", null);
@@ -186,8 +190,79 @@ public sealed class GoCardlessGetStatusTests
 
         var status = await StatusAsync(harness);
 
-        Assert.Equal(GatewayPaymentState.Pending, status.State);
+        Assert.Equal(GatewayPaymentState.Declined, status.State);
+        Assert.Null(status.TransactionId);
         Assert.True(Warned(harness, "names no payment"));
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, GoCardlessSamples.PaymentPath));
+    }
+
+    /// <summary>
+    /// A paid payment whose billing request also created a mandate reports the mandate as the saved method, so the host
+    /// can charge it later.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_PaidPaymentWithMandate_ReportsTheSavedMethod()
+    {
+        using var harness = new GatewayHarness();
+        var billingRequest = GoCardlessSamples.BillingRequest(
+            "fulfilled", GoCardlessSamples.PaymentId, mandateId: GoCardlessSamples.MandateId);
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
+        harness.Handler.Reply(
+            HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, GoCardlessSamples.Payment("confirmed"));
+        harness.Handler.Reply(
+            HttpMethod.Get, GoCardlessSamples.MandatePath, HttpStatusCode.OK, GoCardlessSamples.Mandate("active"));
+        harness.Handler.Reply(
+            HttpMethod.Get, GoCardlessSamples.BankAccountsPath, HttpStatusCode.OK, GoCardlessSamples.BankAccountList());
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Paid, status.State);
+        Assert.Equal(
+            new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, false), status.SavedMethod);
+    }
+
+    /// <summary>A payment that is not yet paid reads no mandate, so no method is reported with it.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_UnpaidPaymentWithMandate_ReportsNoMethodAndReadsNoMandate()
+    {
+        using var harness = new GatewayHarness();
+        var billingRequest = GoCardlessSamples.BillingRequest(
+            "fulfilled", GoCardlessSamples.PaymentId, mandateId: GoCardlessSamples.MandateId);
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
+        harness.Handler.Reply(
+            HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, GoCardlessSamples.Payment("submitted"));
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Pending, status.State);
+        Assert.Null(status.SavedMethod);
+        Assert.Equal(0, harness.Handler.Count(HttpMethod.Get, GoCardlessSamples.MandatePath));
+    }
+
+    /// <summary>
+    /// A mandate that cannot be read never fails a payment that is paid: the payment is reported paid without a method,
+    /// with a warning.
+    /// </summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task GetStatusAsync_PaidPaymentWhoseMandateCannotBeRead_IsStillPaidWithoutAMethod()
+    {
+        using var harness = new GatewayHarness();
+        var billingRequest = GoCardlessSamples.BillingRequest(
+            "fulfilled", GoCardlessSamples.PaymentId, mandateId: GoCardlessSamples.MandateId);
+        harness.Handler.Reply(HttpMethod.Get, GoCardlessSamples.BillingRequestPath, HttpStatusCode.OK, billingRequest);
+        harness.Handler.Reply(
+            HttpMethod.Get, GoCardlessSamples.PaymentPath, HttpStatusCode.OK, GoCardlessSamples.Payment("confirmed"));
+        harness.Handler.Reply(
+            HttpMethod.Get, GoCardlessSamples.MandatePath, HttpStatusCode.InternalServerError, "oops");
+
+        var status = await StatusAsync(harness);
+
+        Assert.Equal(GatewayPaymentState.Paid, status.State);
+        Assert.Null(status.SavedMethod);
+        Assert.True(Warned(harness, "could not be read"));
     }
 
     /// <summary>An answer for another billing request is pending with a warning, whatever status it carries.</summary>

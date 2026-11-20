@@ -14,8 +14,12 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 /// <param name="CurrencyCode">
 /// The alphabetic currency code of the payment, or <see langword="null"/> when missing.
 /// </param>
+/// <param name="ChargeKey">
+/// The host's idempotency key of a stored charge, kept in the metadata of the payment so the charge can be found again,
+/// or <see langword="null"/> for a payment that is not one.
+/// </param>
 internal sealed record GoCardlessPayment(
-    string? Id, string? Status, long? Amount, long? AmountRefunded, string? CurrencyCode)
+    string? Id, string? Status, long? Amount, long? AmountRefunded, string? CurrencyCode, string? ChargeKey = null)
 {
     /// <summary>
     /// Tells whether this answer is for the payment that was asked about. Every use of an answer checks it first, so an

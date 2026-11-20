@@ -14,6 +14,48 @@ internal static class GoCardlessSamples
     /// <summary>The refund id every sample refund uses.</summary>
     public const string RefundId = "RF0000SYNTHETIC1";
 
+    /// <summary>The customer id every sample uses.</summary>
+    public const string CustomerId = "CU0000SYNTHETIC1";
+
+    /// <summary>The mandate id every sample uses.</summary>
+    public const string MandateId = "MD0000SYNTHETIC1";
+
+    /// <summary>The bank account id every sample uses.</summary>
+    public const string BankAccountId = "BA0000SYNTHETIC1";
+
+    /// <summary>The path that creates a customer.</summary>
+    public const string CustomersPath = "/customers";
+
+    /// <summary>The path of the sample customer.</summary>
+    public const string CustomerPath = CustomersPath + "/" + CustomerId;
+
+    /// <summary>The path that lists mandates.</summary>
+    public const string MandatesPath = "/mandates";
+
+    /// <summary>The path of the sample mandate.</summary>
+    public const string MandatePath = MandatesPath + "/" + MandateId;
+
+    /// <summary>The path of the action that cancels the sample mandate.</summary>
+    public const string MandateCancelPath = MandatePath + "/actions/cancel";
+
+    /// <summary>The path that lists bank accounts.</summary>
+    public const string BankAccountsPath = "/customer_bank_accounts";
+
+    /// <summary>The path that creates and lists payments.</summary>
+    public const string PaymentsPath = "/payments";
+
+    /// <summary>The path of the action that cancels the sample payment.</summary>
+    public const string PaymentCancelPath = PaymentPath + "/actions/cancel";
+
+    /// <summary>The path of the action that cancels the sample billing request.</summary>
+    public const string BillingRequestCancelPath = BillingRequestsPath + "/" + BillingRequestId + "/actions/cancel";
+
+    /// <summary>The path the connection test reads.</summary>
+    public const string CreditorsPath = "/creditors";
+
+    /// <summary>The idempotency key of the host that every sample stored charge carries.</summary>
+    public const string ChargeKey = "host-charge-key-1";
+
     /// <summary>The path that creates a billing request.</summary>
     public const string BillingRequestsPath = "/billing_requests";
 
@@ -51,11 +93,106 @@ internal static class GoCardlessSamples
     /// The id of the payment the billing request created, or <see langword="null"/> for none.
     /// </param>
     /// <param name="id">The billing request id the answer carries.</param>
+    /// <param name="mandateId">The id of the mandate the billing request created, or <see langword="null"/> for none.</param>
     /// <returns>The JSON.</returns>
-    public static string BillingRequest(string status, string? paymentId = PaymentId, string id = BillingRequestId)
+    public static string BillingRequest(
+        string status, string? paymentId = PaymentId, string id = BillingRequestId, string? mandateId = null)
     {
-        var links = paymentId is null ? "{}" : "{\"payment_request_payment\":\"" + paymentId + "\"}";
+        var parts = new List<string>();
+        if (paymentId is not null)
+        {
+            parts.Add("\"payment_request_payment\":\"" + paymentId + "\"");
+        }
+
+        if (mandateId is not null)
+        {
+            parts.Add("\"mandate_request_mandate\":\"" + mandateId + "\"");
+        }
+
+        var links = "{" + string.Join(",", parts) + "}";
         return "{\"billing_requests\":{\"id\":\"" + id + "\",\"status\":\"" + status + "\",\"links\":" + links + "}}";
+    }
+
+    /// <summary>Builds a customer answer.</summary>
+    /// <param name="defaultMandateId">The default mandate kept in the metadata, or <see langword="null"/> for none.</param>
+    /// <param name="id">The customer id.</param>
+    /// <returns>The JSON.</returns>
+    public static string Customer(string? defaultMandateId = null, string id = CustomerId)
+    {
+        var metadata = defaultMandateId is null ? "{}" : "{\"defaultMandate\":\"" + defaultMandateId + "\"}";
+        return "{\"customers\":{\"id\":\"" + id + "\",\"metadata\":" + metadata + "}}";
+    }
+
+    /// <summary>Builds the mandate object, without the wrapper a single answer puts around it.</summary>
+    /// <param name="status">The mandate status word.</param>
+    /// <param name="customerId">The customer the mandate names.</param>
+    /// <param name="id">The mandate id.</param>
+    /// <param name="bankAccountId">The bank account the mandate names.</param>
+    /// <returns>The JSON object.</returns>
+    public static string MandateObject(
+        string status = "active",
+        string customerId = CustomerId,
+        string id = MandateId,
+        string bankAccountId = BankAccountId)
+    {
+        return "{\"id\":\"" + id + "\",\"status\":\"" + status + "\",\"links\":{\"customer\":\"" + customerId
+            + "\",\"customer_bank_account\":\"" + bankAccountId + "\"}}";
+    }
+
+    /// <summary>Builds a mandate answer.</summary>
+    /// <param name="status">The mandate status word.</param>
+    /// <param name="customerId">The customer the mandate names.</param>
+    /// <param name="id">The mandate id.</param>
+    /// <returns>The JSON.</returns>
+    public static string Mandate(string status = "active", string customerId = CustomerId, string id = MandateId)
+    {
+        return "{\"mandates\":" + MandateObject(status, customerId, id) + "}";
+    }
+
+    /// <summary>Builds the answer of the mandate list.</summary>
+    /// <param name="mandates">The mandate objects to list, already written as JSON.</param>
+    /// <returns>The JSON.</returns>
+    public static string MandateList(params string[] mandates)
+    {
+        return "{\"mandates\":[" + string.Join(",", mandates) + "],\"meta\":{\"cursors\":{\"before\":null,\"after\":null}}}";
+    }
+
+    /// <summary>Builds the answer of the bank account list with the sample account.</summary>
+    /// <returns>The JSON.</returns>
+    public static string BankAccountList()
+    {
+        return "{\"customer_bank_accounts\":[{\"id\":\"" + BankAccountId
+            + "\",\"bank_name\":\"Synthetic Bank\",\"account_number_ending\":\"11\"}]}";
+    }
+
+    /// <summary>Builds the payment object, without the wrapper a single answer puts around it.</summary>
+    /// <param name="status">The payment status word.</param>
+    /// <param name="chargeKey">The host's charge key kept in the metadata, or <see langword="null"/> for none.</param>
+    /// <param name="id">The payment id.</param>
+    /// <returns>The JSON object.</returns>
+    public static string PaymentObject(string status, string? chargeKey = ChargeKey, string id = PaymentId)
+    {
+        var metadata = chargeKey is null ? "{}" : "{\"chargeKey\":\"" + chargeKey + "\"}";
+        return "{\"id\":\"" + id + "\",\"status\":\"" + status + "\",\"amount\":1050,\"amount_refunded\":0,"
+            + "\"currency\":\"EUR\",\"metadata\":" + metadata + "}";
+    }
+
+    /// <summary>Builds the answer that creates a payment against a mandate.</summary>
+    /// <param name="status">The payment status word.</param>
+    /// <returns>The JSON.</returns>
+    public static string MandatePayment(string status)
+    {
+        return "{\"payments\":" + PaymentObject(status) + "}";
+    }
+
+    /// <summary>Builds one page of the payment list.</summary>
+    /// <param name="after">The cursor of the next page as JSON: <c>null</c> or a quoted text.</param>
+    /// <param name="payments">The payment objects to list, already written as JSON.</param>
+    /// <returns>The JSON.</returns>
+    public static string PaymentList(string after, params string[] payments)
+    {
+        return "{\"payments\":[" + string.Join(",", payments) + "],\"meta\":{\"cursors\":{\"before\":null,\"after\":"
+            + after + "},\"limit\":500}}";
     }
 
     /// <summary>Builds a billing request flow answer.</summary>

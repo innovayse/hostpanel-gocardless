@@ -2,8 +2,8 @@
   <PropertyGroup>
     <AssemblyName>Innovayse.Hostpanel.Plugins.GoCardless</AssemblyName>
     <RootNamespace>Innovayse.Hostpanel.Plugins.GoCardless</RootNamespace>
-    <Version>1.0.1</Version>
-    <Description>GoCardless payment gateway plugin for Hostpanel: hosted bank payment pages, status by polling and refunds.</Description>
+    <Version>1.1.0</Version>
+    <Description>GoCardless payment gateway plugin for Hostpanel: hosted bank payment pages, saved bank debit mandates, status by polling, cancel and refunds.</Description>
   </PropertyGroup>
 
   <ItemGroup>

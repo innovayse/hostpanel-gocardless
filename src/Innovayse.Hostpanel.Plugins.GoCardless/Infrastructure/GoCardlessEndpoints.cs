@@ -19,8 +19,26 @@ internal static class GoCardlessEndpoints
     /// <summary>The path of the refunds collection: create a refund and list the refunds of a payment.</summary>
     public const string Refunds = PathSeparator + GoCardlessMembers.Refunds;
 
-    /// <summary>The path of the payments collection.</summary>
-    private const string Payments = PathSeparator + GoCardlessMembers.Payments;
+    /// <summary>The path of the payments collection: take a payment against a mandate.</summary>
+    public const string Payments = PathSeparator + GoCardlessMembers.Payments;
+
+    /// <summary>The path of the customers collection: create a customer.</summary>
+    public const string Customers = PathSeparator + GoCardlessMembers.Customers;
+
+    /// <summary>The path of the creditors collection, read with a limit of one to test the connection.</summary>
+    public const string CreditorProbe = PathSeparator + GoCardlessMembers.Creditors + "?limit=1";
+
+    /// <summary>The path segment that starts an action on a resource.</summary>
+    private const string CancelAction = "/actions/cancel";
+
+    /// <summary>The path of the mandates collection.</summary>
+    private const string Mandates = PathSeparator + GoCardlessMembers.Mandates;
+
+    /// <summary>The path of the customer bank accounts collection.</summary>
+    private const string BankAccounts = PathSeparator + GoCardlessMembers.CustomerBankAccounts;
+
+    /// <summary>The most mandates, bank accounts or payments one list call asks for, which is the most GoCardless returns.</summary>
+    private const int ListLimit = 500;
 
     /// <summary>The API host of the live environment.</summary>
     private const string LiveBaseAddress = "https://api.gocardless.com";
@@ -76,5 +94,79 @@ internal static class GoCardlessEndpoints
     {
         var payment = $"{GoCardlessMembers.Payment}={Uri.EscapeDataString(paymentId)}";
         return $"{Refunds}?{payment}&{GoCardlessMembers.Limit}={RefundListLimit}";
+    }
+
+    /// <summary>Gets the path of one customer.</summary>
+    /// <param name="customerId">The customer id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string Customer(string customerId)
+    {
+        return $"{Customers}/{Uri.EscapeDataString(customerId)}";
+    }
+
+    /// <summary>Gets the path of one mandate.</summary>
+    /// <param name="mandateId">The mandate id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string Mandate(string mandateId)
+    {
+        return $"{Mandates}/{Uri.EscapeDataString(mandateId)}";
+    }
+
+    /// <summary>Gets the path of the action that cancels a mandate.</summary>
+    /// <param name="mandateId">The mandate id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string MandateCancel(string mandateId)
+    {
+        return Mandate(mandateId) + CancelAction;
+    }
+
+    /// <summary>Gets the path of the action that cancels a payment.</summary>
+    /// <param name="paymentId">The payment id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string PaymentCancel(string paymentId)
+    {
+        return Payment(paymentId) + CancelAction;
+    }
+
+    /// <summary>Gets the path of the action that cancels a billing request.</summary>
+    /// <param name="billingRequestId">The billing request id; escaped so it can never change the path.</param>
+    /// <returns>The path.</returns>
+    public static string BillingRequestCancel(string billingRequestId)
+    {
+        return BillingRequest(billingRequestId) + CancelAction;
+    }
+
+    /// <summary>Gets the path and query that list the mandates of one customer.</summary>
+    /// <param name="customerId">The customer id; escaped so it can never change the query.</param>
+    /// <returns>The path with the customer filter and the page size.</returns>
+    public static string MandateList(string customerId)
+    {
+        return $"{Mandates}?{CustomerFilter(customerId)}&{GoCardlessMembers.Limit}={ListLimit}";
+    }
+
+    /// <summary>Gets the path and query that list the bank accounts of one customer.</summary>
+    /// <param name="customerId">The customer id; escaped so it can never change the query.</param>
+    /// <returns>The path with the customer filter and the page size.</returns>
+    public static string BankAccountList(string customerId)
+    {
+        return $"{BankAccounts}?{CustomerFilter(customerId)}&{GoCardlessMembers.Limit}={ListLimit}";
+    }
+
+    /// <summary>Gets the path and query that list one page of the payments of one customer.</summary>
+    /// <param name="customerId">The customer id; escaped so it can never change the query.</param>
+    /// <param name="after">The cursor of the page, or <see langword="null"/> for the first page; escaped.</param>
+    /// <returns>The path with the customer filter, the page size and the cursor.</returns>
+    public static string PaymentList(string customerId, string? after)
+    {
+        var path = $"{Payments}?{CustomerFilter(customerId)}&{GoCardlessMembers.Limit}={ListLimit}";
+        return after is null ? path : $"{path}&{GoCardlessMembers.After}={Uri.EscapeDataString(after)}";
+    }
+
+    /// <summary>Builds the query part that filters a list by customer.</summary>
+    /// <param name="customerId">The customer id; escaped.</param>
+    /// <returns>The query part.</returns>
+    private static string CustomerFilter(string customerId)
+    {
+        return $"{GoCardlessMembers.Customer}={Uri.EscapeDataString(customerId)}";
     }
 }

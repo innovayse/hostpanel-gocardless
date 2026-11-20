@@ -42,6 +42,9 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     /// <summary>The API version this plugin was written against.</summary>
     private const string ApiVersion = "2015-07-06";
 
+    /// <summary>The body of an action such as a cancel: GoCardless wraps an action's fields under <c>data</c>.</summary>
+    private const string EmptyActionBody = "{\"data\":{}}";
+
     /// <summary>The media type of every request body and answer.</summary>
     private const string JsonMediaType = "application/json";
 
@@ -124,10 +127,11 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
 
     /// <inheritdoc/>
     /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
-    public async Task<string?> CreateFlowAsync(string billingRequestId, string returnUrl, CancellationToken ct)
+    public async Task<string?> CreateFlowAsync(
+        string billingRequestId, string returnUrl, GoCardlessPrefill prefill, CancellationToken ct)
     {
         const string operation = GoCardlessOperations.CreateFlow;
-        var body = Json(GoCardlessCreateFlowWire.From(billingRequestId, returnUrl));
+        var body = Json(GoCardlessCreateFlowWire.From(billingRequestId, returnUrl, prefill));
         var text = await SendAsync(HttpMethod.Post, GoCardlessEndpoints.BillingRequestFlows, operation, body, null, ct);
         return Read<GoCardlessFlowWire>(text, GoCardlessMembers.BillingRequestFlows, operation).AuthorisationUrl;
     }
@@ -186,6 +190,209 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
         var path = GoCardlessEndpoints.RefundList(paymentId);
         var text = await SendAsync(HttpMethod.Get, path, operation, null, null, ct);
         return Read<GoCardlessRefundListWire>(text, null, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<GoCardlessBillingRequest> CreateMandateRequestAsync(
+        string customerId, GoCardlessCurrency currency, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.CreateMandateRequest;
+        var body = Json(GoCardlessCreateBillingRequestWire.ForMandate(customerId, currency));
+
+        // No idempotency key: every attempt to save a method is its own billing request, and a repeated key would hand
+        // a later attempt the finished one of an earlier attempt.
+        var text = await SendAsync(HttpMethod.Post, GoCardlessEndpoints.BillingRequests, operation, body, null, ct);
+        return Read<GoCardlessBillingRequestWire>(text, GoCardlessMembers.BillingRequests, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<string> CreateCustomerAsync(
+        string clientReference, string? email, string idempotencyKey, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.CreateCustomer;
+        var body = Json(GoCardlessCreateCustomerWire.From(clientReference, email));
+        try
+        {
+            var text = await SendAsync(
+                HttpMethod.Post, GoCardlessEndpoints.Customers, operation, body, idempotencyKey, ct);
+            var customer = Read<GoCardlessCustomerWire>(text, GoCardlessMembers.Customers, operation);
+            return string.IsNullOrEmpty(customer.Id)
+                ? throw new GoCardlessApiException(operation, GoCardlessFailureKind.UnreadableBody)
+                : customer.Id;
+        }
+        catch (GoCardlessApiException ex) when (ex.IdempotentConflictResourceId is { } existing)
+        {
+            // A repeat of a call that already created the customer: that customer is the answer.
+            return existing;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<GoCardlessCustomer> GetCustomerAsync(string customerId, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.GetCustomer;
+        var text = await SendAsync(
+            HttpMethod.Get, GoCardlessEndpoints.Customer(customerId), operation, null, null, ct);
+        return Read<GoCardlessCustomerWire>(text, GoCardlessMembers.Customers, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task SetDefaultMandateAsync(string customerId, string mandateId, CancellationToken ct)
+    {
+        var body = Json(GoCardlessCreateCustomerWire.ForDefaultMandate(mandateId));
+        await SendAsync(
+            HttpMethod.Put, GoCardlessEndpoints.Customer(customerId), GoCardlessOperations.UpdateCustomer, body, null, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<GoCardlessMandate> GetMandateAsync(string mandateId, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.GetMandate;
+        var text = await SendAsync(
+            HttpMethod.Get, GoCardlessEndpoints.Mandate(mandateId), operation, null, null, ct);
+        return Read<GoCardlessMandateWire>(text, GoCardlessMembers.Mandates, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<IReadOnlyList<GoCardlessMandate>> ListMandatesAsync(string customerId, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.ListMandates;
+        var text = await SendAsync(
+            HttpMethod.Get, GoCardlessEndpoints.MandateList(customerId), operation, null, null, ct);
+        return Read<GoCardlessMandateListWire>(text, null, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<IReadOnlyList<GoCardlessBankAccount>> ListBankAccountsAsync(
+        string customerId, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.ListBankAccounts;
+        var text = await SendAsync(
+            HttpMethod.Get, GoCardlessEndpoints.BankAccountList(customerId), operation, null, null, ct);
+        return Read<GoCardlessBankAccountListWire>(text, null, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call for another reason, or could not be reached.</exception>
+    public Task<bool> CancelMandateAsync(string mandateId, CancellationToken ct)
+    {
+        return CancelAsync(GoCardlessEndpoints.MandateCancel(mandateId), GoCardlessOperations.CancelMandate, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<GoCardlessPayment?> CreateMandatePaymentAsync(
+        string mandateId,
+        long amountMinor,
+        GoCardlessCurrency currency,
+        string description,
+        string chargeKey,
+        string idempotencyKey,
+        CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.CreateMandatePayment;
+        var body = Json(GoCardlessCreatePaymentWire.From(mandateId, amountMinor, currency, description, chargeKey));
+        try
+        {
+            var text = await SendAsync(
+                HttpMethod.Post, GoCardlessEndpoints.Payments, operation, body, idempotencyKey, ct);
+            return Read<GoCardlessPaymentWire>(text, GoCardlessMembers.Payments, operation).ToDomain();
+        }
+        catch (GoCardlessApiException ex) when (ex.IdempotentConflictResourceId is { } existing)
+        {
+            // A repeat of a call that already created the payment: that payment is the answer.
+            return await GetPaymentAsync(existing, ct);
+        }
+        catch (GoCardlessApiException ex) when (ex.IsInvalidRequest)
+        {
+            // GoCardless judged the payment itself invalid, for example against a cancelled mandate or in a currency the
+            // mandate's scheme does not take. That is a refusal of this charge, not a fault.
+            return null;
+        }
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<GoCardlessPaymentPage> ListPaymentsAsync(string customerId, string? after, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.ListPayments;
+        var path = GoCardlessEndpoints.PaymentList(customerId, after);
+        var text = await SendAsync(HttpMethod.Get, path, operation, null, null, ct);
+        return Read<GoCardlessPaymentListWire>(text, null, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call for another reason, or could not be reached.</exception>
+    public Task<bool> CancelBillingRequestAsync(string billingRequestId, CancellationToken ct)
+    {
+        return CancelAsync(
+            GoCardlessEndpoints.BillingRequestCancel(billingRequestId), GoCardlessOperations.CancelBillingRequest, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call for another reason, or could not be reached.</exception>
+    public Task<bool> CancelPaymentAsync(string paymentId, CancellationToken ct)
+    {
+        return CancelAsync(GoCardlessEndpoints.PaymentCancel(paymentId), GoCardlessOperations.CancelPayment, ct);
+    }
+
+    /// <inheritdoc/>
+    public async Task<GoCardlessConnectionState> CheckConnectionAsync(CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync(
+                HttpMethod.Get, GoCardlessEndpoints.CreditorProbe, GoCardlessOperations.ListCreditors, null, null, ct);
+            return GoCardlessConnectionState.Connected;
+        }
+        catch (GoCardlessApiException ex)
+        {
+            return StateOf(ex);
+        }
+    }
+
+    /// <summary>Tells how a failed connection read ended, so the status report can word it without a message.</summary>
+    /// <param name="failure">The failure.</param>
+    /// <returns>Refused for a token GoCardless does not accept, rate limited, or unavailable.</returns>
+    private static GoCardlessConnectionState StateOf(GoCardlessApiException failure)
+    {
+        if (failure.Kind == GoCardlessFailureKind.RateLimited)
+        {
+            return GoCardlessConnectionState.RateLimited;
+        }
+
+        return failure.HttpStatus is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
+            ? GoCardlessConnectionState.Refused
+            : GoCardlessConnectionState.Unavailable;
+    }
+
+    /// <summary>Sends a cancel action and tells whether GoCardless carried it out.</summary>
+    /// <param name="path">The path of the cancel action.</param>
+    /// <param name="operation">What is being done, for the error message.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>
+    /// <see langword="true"/> when cancelled, <see langword="false"/> when GoCardless says the resource can no longer be
+    /// cancelled.
+    /// </returns>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call for another reason, or could not be reached.</exception>
+    private async Task<bool> CancelAsync(string path, string operation, CancellationToken ct)
+    {
+        try
+        {
+            await SendAsync(HttpMethod.Post, path, operation, EmptyActionBody, null, ct);
+            return true;
+        }
+        catch (GoCardlessApiException ex) when (ex.IsCancellationRefused)
+        {
+            return false;
+        }
     }
 
     /// <summary>Writes a request body as JSON.</summary>

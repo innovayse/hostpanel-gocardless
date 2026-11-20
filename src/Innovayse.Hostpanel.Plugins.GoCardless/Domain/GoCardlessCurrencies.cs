@@ -23,4 +23,12 @@ internal static class GoCardlessCurrencies
     {
         return Supported.FirstOrDefault(c => string.Equals(c.Alpha, alpha, StringComparison.OrdinalIgnoreCase));
     }
+
+    /// <summary>Finds a currency by the ISO 4217 numeric code the host uses.</summary>
+    /// <param name="numeric">The numeric code, for example <c>978</c>; may be <see langword="null"/>.</param>
+    /// <returns>The currency, or <see langword="null"/> when the plugin does not take payments in it.</returns>
+    public static GoCardlessCurrency? FromNumeric(string? numeric)
+    {
+        return Supported.FirstOrDefault(c => string.Equals(c.Numeric, numeric, StringComparison.Ordinal));
+    }
 }
