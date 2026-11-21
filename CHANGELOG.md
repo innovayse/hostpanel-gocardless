@@ -6,6 +6,17 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0]
+
+### Changed
+
+- Built on `Hostpanel.Sdk` 3.11.0. `minHostVersion` is now 0.8.0, the first host release that ships `Hostpanel.Sdk` 3.11.0. The plugin sets `SavedMethod.Kind`, a member an older host does not have, and no longer carries its own refund overload without a refund id, which on an older host is abstract, so the plugin would fail to load there.
+- A saved bank debit mandate is now reported with the kind `Mandate` instead of the default `Card`, so a host that reads the kind of a saved method no longer shows a mandate as a card.
+
+### Removed
+
+- The refund overload without a refund id. It only refused, and the SDK now gives it a default body that refuses the same way, so a refund still needs the host's refund id and nothing is sent without it.
+
 ## [1.1.0]
 
 The plugin stays on `Hostpanel.Sdk` 3.7.0. The pin moves only when the SDK changes tracked in `innovayse/hostpanel-sdk#95` have been released, because the webhook, the reversal after a paid payment and the retry hook of the issue need them.

@@ -1,3 +1,4 @@
+using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.StoredCredentials;
 using Innovayse.Hostpanel.Plugins.GoCardless.Application.Interfaces;
 using Innovayse.Hostpanel.Plugins.GoCardless.Domain;
@@ -198,8 +199,9 @@ internal sealed class GoCardlessStoredMethods
     }
 
     /// <summary>
-    /// Builds the stored method of a mandate. A bank account shows its bank as the brand and its last digits, and it does
-    /// not expire, which the SDK writes as month and year zero.
+    /// Builds the stored method of a mandate. It is a <see cref="SavedMethodKind.Mandate"/>, not a card: it shows the bank
+    /// as the brand and the last digits of the account, and it does not expire, which the SDK writes as month and year
+    /// zero.
     /// </summary>
     /// <param name="id">The mandate id.</param>
     /// <param name="mandate">The mandate.</param>
@@ -210,6 +212,9 @@ internal sealed class GoCardlessStoredMethods
         string id, GoCardlessMandate mandate, IReadOnlyList<GoCardlessBankAccount> accounts, bool isDefault)
     {
         var account = accounts.FirstOrDefault(a => a.Id is not null && a.Id == mandate.BankAccountId);
-        return new SavedMethod(id, account?.BankName, account?.AccountNumberEnding, 0, 0, isDefault);
+        return new SavedMethod(id, account?.BankName, account?.AccountNumberEnding, 0, 0, isDefault)
+        {
+            Kind = SavedMethodKind.Mandate,
+        };
     }
 }

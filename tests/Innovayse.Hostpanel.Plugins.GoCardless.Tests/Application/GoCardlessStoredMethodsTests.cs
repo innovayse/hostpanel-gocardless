@@ -184,7 +184,11 @@ public sealed class GoCardlessStoredMethodsTests
 
         Assert.True(result.Saved);
         Assert.Equal(
-            new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, false), result.Method);
+            new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, false)
+            {
+                Kind = SavedMethodKind.Mandate,
+            },
+            result.Method);
     }
 
     /// <summary>A session that is abandoned, still open or cancelled saved nothing, and says so every time.</summary>
@@ -278,8 +282,14 @@ public sealed class GoCardlessStoredMethodsTests
         Assert.Equal(
             new[]
             {
-                new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, true),
-                new SavedMethod("MD0000SECOND", "Synthetic Bank", "11", 0, 0, false),
+                new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, true)
+                {
+                    Kind = SavedMethodKind.Mandate,
+                },
+                new SavedMethod("MD0000SECOND", "Synthetic Bank", "11", 0, 0, false)
+                {
+                    Kind = SavedMethodKind.Mandate,
+                },
             },
             methods);
         var listed = harness.Handler.Requests.First(r => r.Path == GoCardlessSamples.MandatesPath);
