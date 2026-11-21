@@ -292,18 +292,6 @@ public sealed class GoCardlessPaymentGateway
 
     /// <inheritdoc/>
     /// <remarks>
-    /// Not supported: this overload carries no refund id, so a repeat could not be told from a new refund. The host
-    /// calls <see cref="RefundAsync(RefundInstruction, CancellationToken)"/> instead.
-    /// </remarks>
-    /// <exception cref="NotSupportedException">Always: a GoCardless refund needs the host's refund id.</exception>
-    public Task<string> RefundAsync(string gatewayOrderId, long amountMinor, CancellationToken ct)
-    {
-        throw new NotSupportedException(
-            "GoCardless refunds need the host's refund id; use the overload that takes a RefundInstruction.");
-    }
-
-    /// <inheritdoc/>
-    /// <remarks>
     /// The payment is read first. GoCardless reports the total it has refunded on the payment; when that total already
     /// reaches <see cref="RefundInstruction.AlreadyRefundedMinor"/> plus this amount the refund is a retry, and the
     /// refund carrying the host's <see cref="RefundInstruction.RefundId"/> in its metadata is looked up and its

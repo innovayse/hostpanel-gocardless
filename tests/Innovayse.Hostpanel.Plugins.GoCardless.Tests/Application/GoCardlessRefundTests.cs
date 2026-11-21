@@ -838,7 +838,8 @@ public sealed class GoCardlessRefundTests
     }
 
     /// <summary>
-    /// The overload without a refund id is not supported, because a repeat could not be told from a new refund.
+    /// The overload without a refund id is not supported, because a repeat could not be told from a new refund. The
+    /// plugin does not implement it, so the contract's default body refuses it.
     /// </summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
@@ -846,8 +847,10 @@ public sealed class GoCardlessRefundTests
     {
         using var harness = new GatewayHarness();
 
+        IPaymentPlugin plugin = harness.Gateway;
+
         await Assert.ThrowsAsync<NotSupportedException>(
-            () => harness.Gateway.RefundAsync(GoCardlessSamples.BillingRequestId, 400, CancellationToken.None));
+            () => plugin.RefundAsync(GoCardlessSamples.BillingRequestId, 400, CancellationToken.None));
 
         Assert.Empty(harness.Handler.Requests);
     }
