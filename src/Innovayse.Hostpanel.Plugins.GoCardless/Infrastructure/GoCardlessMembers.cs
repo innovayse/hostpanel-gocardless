@@ -54,6 +54,18 @@ internal static class GoCardlessMembers
     /// <summary>The e-mail address of a customer.</summary>
     public const string Email = "email";
 
+    /// <summary>The first name of a customer.</summary>
+    public const string GivenName = "given_name";
+
+    /// <summary>The surname of a customer.</summary>
+    public const string FamilyName = "family_name";
+
+    /// <summary>The two-letter ISO 3166-1 country code of a customer.</summary>
+    public const string CountryCode = "country_code";
+
+    /// <summary>The phone number of a customer.</summary>
+    public const string PhoneNumber = "phone_number";
+
     /// <summary>The language of the hosted page.</summary>
     public const string Language = "language";
 
@@ -68,6 +80,15 @@ internal static class GoCardlessMembers
 
     /// <summary>The metadata member that carries the host's idempotency key on a stored charge.</summary>
     public const string ChargeKey = "chargeKey";
+
+    /// <summary>The events a webhook delivery holds.</summary>
+    public const string Events = "events";
+
+    /// <summary>The kind of resource a webhook event is about.</summary>
+    public const string ResourceType = "resource_type";
+
+    /// <summary>What happened to the resource of a webhook event.</summary>
+    public const string Action = "action";
 
     /// <summary>The identifier of a resource.</summary>
     public const string Id = "id";

@@ -50,25 +50,31 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The manifest declares the stored credentials capability and nothing else, and the gateway implements the
-    /// interface the capability promises, the cancel contract and the status report. It declares no routes and no
-    /// external origins, and implements no endpoint interface: the SDK gives a callback no way to settle a payment, so
-    /// settlement is the host's polling of the status, which always reads GoCardless's own state.
+    /// The manifest declares the stored credentials and endpoints capabilities and nothing else, and the gateway
+    /// implements the interfaces the capabilities promise, the cancel contract and the status report. Its one route is
+    /// the public webhook callback, a POST, and it has no client or admin routes and no external origins: the webhook
+    /// only asks the host to read an order, settlement stays the host's reading of the status.
     /// </summary>
     [Fact]
-    public void Manifest_Capabilities_AreStoredCredentialsAndTheGatewayKeepsThePromise()
+    public void Manifest_Capabilities_AreStoredCredentialsAndEndpointsAndTheGatewayKeepsThePromise()
     {
         var manifest = Load();
 
-        Assert.Equal(new[] { PluginCapabilities.StoredCredentials }, manifest.Capabilities.ToArray());
+        Assert.Equal(
+            new[] { PluginCapabilities.StoredCredentials, PluginCapabilities.Endpoints },
+            manifest.Capabilities.ToArray());
         Assert.True(typeof(IStoredCredentialPlugin).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
         Assert.True(typeof(IPaymentCancelPlugin).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
         Assert.True(typeof(IPluginStatus).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
-        Assert.Empty(manifest.Api.Callbacks);
+        var callback = Assert.Single(manifest.Api.Callbacks);
+        Assert.Equal(PluginRouteMethod.Post, callback.Method);
+        Assert.Equal("/webhook", callback.Path);
+        Assert.Null(callback.Permission);
+        Assert.Empty(manifest.Api.CallbackProblems());
         Assert.Empty(manifest.Api.Client);
         Assert.Empty(manifest.Api.Admin);
         Assert.Empty(manifest.ExternalOrigins);
-        Assert.False(typeof(IPluginEndpoints).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
+        Assert.True(typeof(IPluginEndpoints).IsAssignableFrom(typeof(GoCardlessPaymentGateway)));
     }
 
     /// <summary>The plugin compiles against the SDK major the host requires.</summary>
@@ -107,7 +113,7 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The settings are typed: both tokens are secrets, the mode and the currency are selects and the fallback is a
+    /// The settings are typed: both tokens and both webhook secrets are secrets, the mode and the currency are selects and the fallback is a
     /// boolean that defaults to on, so a fresh install has the fallback enabled.
     /// </summary>
     [Fact]
@@ -119,6 +125,10 @@ public sealed class PluginManifestTests
         Assert.False(settings[GoCardlessConfigKeys.SandboxAccessToken].Required);
         Assert.Equal(PluginSettingType.Secret, settings[GoCardlessConfigKeys.LiveAccessToken].Type);
         Assert.False(settings[GoCardlessConfigKeys.LiveAccessToken].Required);
+        Assert.Equal(PluginSettingType.Secret, settings[GoCardlessConfigKeys.SandboxWebhookSecret].Type);
+        Assert.False(settings[GoCardlessConfigKeys.SandboxWebhookSecret].Required);
+        Assert.Equal(PluginSettingType.Secret, settings[GoCardlessConfigKeys.LiveWebhookSecret].Type);
+        Assert.False(settings[GoCardlessConfigKeys.LiveWebhookSecret].Required);
 
         var mode = settings[GoCardlessConfigKeys.Mode];
         Assert.Equal(PluginSettingType.Select, mode.Type);
@@ -142,6 +152,8 @@ public sealed class PluginManifestTests
         {
             GoCardlessConfigKeys.SandboxAccessToken,
             GoCardlessConfigKeys.LiveAccessToken,
+            GoCardlessConfigKeys.SandboxWebhookSecret,
+            GoCardlessConfigKeys.LiveWebhookSecret,
             GoCardlessConfigKeys.Mode,
             GoCardlessConfigKeys.Currency,
             GoCardlessConfigKeys.BankDebitFallback,

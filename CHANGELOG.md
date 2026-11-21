@@ -6,6 +6,18 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.0]
+
+### Added
+
+- A webhook. The plugin declares the `endpoints` capability and the callback route `POST /webhook`, and two secret settings, `sandbox_webhook_secret` and `live_webhook_secret`. A delivery is accepted only when its `Webhook-Signature` matches the HMAC-SHA256 of the raw body under the secret of the active mode. A `billing_requests` event that fulfils, cancels or fails a billing request makes the plugin ask the host to read that order now, so a finished payment is seen at once. The webhook never marks anything paid, the host still reads the state from GoCardless. Other events are acknowledged and ignored.
+- The hosted page is prefilled with the payer's name, billing country and phone number as well as the e-mail address, when the host knows them. A value of the wrong shape is left out.
+
+### Notes
+
+- Refunding by the transaction id of the host is not done: GoCardless does not document that the metadata of a payment request is copied to the payment, so the payment could not be proved to belong to the order. Refunds still go through the billing request.
+- Payment events of the webhook are not used, because a payment has no link to its billing request.
+
 ## [1.2.0]
 
 ### Changed

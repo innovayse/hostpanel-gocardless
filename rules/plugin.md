@@ -35,7 +35,7 @@ compose itself. `Architecture/LayerDependencyTests` enforces this.
 - `author` is `Innovayse`. `type` is `Payment`. `sdkVersion` matches the SDK the plugin builds against.
 - `entryPoint` is the full name of the gateway class,
   `Innovayse.Hostpanel.Plugins.<Name>.Application.<Name>PaymentGateway`, and must be updated if the class moves.
-- This plugin declares no route, no capability and no external origin. The SDK gives a callback no way to settle a payment, so a webhook would only cost a call for every anonymous request: settlement is the host's polling of `GetStatusAsync`. `PluginManifestTests` pins it. A route is added only when it changes something.
+- This plugin declares the `storedCredentials` and `endpoints` capabilities, one callback route (`POST /webhook`) and no external origin. The webhook never settles a payment: after it verifies the signature it only asks the host to read the order, and settlement stays the host's reading of `GetStatusAsync`. `PluginManifestTests` pins it. A route is added only when it changes something.
 - `settings` declares every setting the code reads. A secret setting has `"type": "secret"`; the host
   stores it encrypted and never shows it again. `PluginManifestTests` fails when the code reads a
   key the manifest does not declare.

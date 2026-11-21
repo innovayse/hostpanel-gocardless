@@ -504,6 +504,34 @@ public sealed class GoCardlessCreatePaymentTests
             harness.Logger.Entries, entry => entry.Message.Contains("payer@example.test", StringComparison.Ordinal));
     }
 
+    /// <summary>The payer's name, phone number and country prefill the hosted page, without being logged.</summary>
+    /// <returns>A task that completes when the assertions have run.</returns>
+    [Fact]
+    public async Task CreatePaymentAsync_NamePhoneAndCountry_PrefillTheCustomer()
+    {
+        using var harness = new GatewayHarness();
+        GivenAHostedPage(harness);
+
+        await harness.Gateway.CreatePaymentAsync(
+            Instruction with
+            {
+                PayerEmail = null,
+                PayerName = "Ada Lovelace",
+                PayerPhone = "+44 1234 567890",
+                BillingCountry = "gb",
+            },
+            CancellationToken.None);
+
+        var customer = FlowBody(harness).GetProperty("prefilled_customer");
+        Assert.Equal("Ada", customer.GetProperty("given_name").GetString());
+        Assert.Equal("Lovelace", customer.GetProperty("family_name").GetString());
+        Assert.Equal("GB", customer.GetProperty("country_code").GetString());
+        Assert.Equal("+441234567890", customer.GetProperty("phone_number").GetString());
+        Assert.False(customer.TryGetProperty("email", out _));
+        Assert.DoesNotContain(
+            harness.Logger.Entries, entry => entry.Message.Contains("Lovelace", StringComparison.Ordinal));
+    }
+
     /// <summary>An unknown e-mail address and a language GoCardless does not list send no prefill at all.</summary>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Fact]
