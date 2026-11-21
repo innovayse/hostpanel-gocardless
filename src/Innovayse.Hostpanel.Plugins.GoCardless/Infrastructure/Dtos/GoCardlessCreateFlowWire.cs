@@ -21,7 +21,7 @@ internal sealed record GoCardlessCreateFlowWire(
     /// <returns>The body.</returns>
     public static GoCardlessCreateFlowWire From(string billingRequestId, string returnUrl, GoCardlessPrefill prefill)
     {
-        var customer = prefill.Email is null ? null : new GoCardlessPrefilledCustomerWire(prefill.Email);
+        var customer = prefill.HasCustomerDetails ? GoCardlessPrefilledCustomerWire.From(prefill) : null;
         var flow = new GoCardlessNewFlowWire(
             returnUrl, returnUrl, new GoCardlessFlowLinksWire(billingRequestId), prefill.Language, customer);
         return new GoCardlessCreateFlowWire(flow);

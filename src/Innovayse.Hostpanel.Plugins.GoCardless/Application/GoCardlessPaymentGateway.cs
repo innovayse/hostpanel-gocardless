@@ -1,4 +1,5 @@
 using Hostpanel.Sdk.Base;
+using Hostpanel.Sdk.Plugins.Endpoints;
 using Hostpanel.Sdk.Plugins.Enums;
 using Hostpanel.Sdk.Plugins.Lifecycle;
 using Hostpanel.Sdk.Plugins.Payment;
@@ -20,16 +21,18 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Application;
 /// GoCardless's own hosted pages, as an instant bank payment or, when the fallback is on and the bank cannot do that,
 /// as a bank debit. The plugin reads the payment's state when the host asks for the status and refunds a settled
 /// payment on request. A bank debit settles days after it is created, so a payment is reported as paid only once
-/// GoCardless confirms it or has paid it out. The plugin has no webhook: the SDK gives a callback no way to settle a
-/// payment, so settlement is the host's polling of <see cref="GetStatusAsync(string, CancellationToken)"/>, which
-/// always reads GoCardless's own state. Beside the hosted payment it keeps a Direct Debit mandate of a client as a
-/// stored method (<see cref="IStoredCredentialPlugin"/>), either saved on its own or together with the first payment,
-/// and charges it later; it cancels a payment that has not settled (<see cref="IPaymentCancelPlugin"/>) and tells the
-/// host whether the access token works (<see cref="IPluginStatus"/>). Configured from the admin Integrations page
-/// through the <c>integration:gocardless:*</c> settings.
+/// GoCardless confirms it or has paid it out. Settlement is the host's reading of
+/// <see cref="GetStatusAsync(string, CancellationToken)"/>, which always reads GoCardless's own state. The webhook
+/// (<see cref="IPluginEndpoints"/>) never settles anything: when a billing request ends it only asks the host to read
+/// that order now, instead of at the next scheduled read. Beside the hosted payment it keeps a Direct Debit mandate
+/// of a client as a stored method (<see cref="IStoredCredentialPlugin"/>), either saved on its own or together with
+/// the first payment, and charges it later; it cancels a payment that has not settled
+/// (<see cref="IPaymentCancelPlugin"/>) and tells the host whether the access token works
+/// (<see cref="IPluginStatus"/>). Configured from the admin Integrations page through the
+/// <c>integration:gocardless:*</c> settings.
 /// </summary>
 public sealed class GoCardlessPaymentGateway
-    : PaymentGatewayBase, IPaymentPlugin, IStoredCredentialPlugin, IPaymentCancelPlugin, IPluginStatus
+    : PaymentGatewayBase, IPaymentPlugin, IStoredCredentialPlugin, IPaymentCancelPlugin, IPluginStatus, IPluginEndpoints
 {
     /// <summary>The plugin id as declared in plugin.json.</summary>
     public const string PluginId = "gocardless";
@@ -125,7 +128,12 @@ public sealed class GoCardlessPaymentGateway
                 GoCardlessOperations.CreateBillingRequest, GoCardlessFailureKind.UnreadableBody);
         }
 
-        var prefill = GoCardlessPrefill.From(instruction.PayerEmail, instruction.Language);
+        var prefill = GoCardlessPrefill.From(
+            instruction.PayerEmail,
+            instruction.Language,
+            instruction.PayerName,
+            instruction.PayerPhone,
+            instruction.BillingCountry);
         var hostedPage = await OpenHostedPageAsync(client, mode, billingRequest.Id, instruction.ReturnUrl, prefill, ct);
         return new PaymentSession(billingRequest.Id, hostedPage);
     }
@@ -236,6 +244,21 @@ public sealed class GoCardlessPaymentGateway
     public async Task<PaymentCancelResult> CancelPaymentAsync(string gatewayOrderId, CancellationToken ct)
     {
         return await new GoCardlessCancellation(CreateClient()).CancelAsync(gatewayOrderId, ct);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>
+    /// The one callback route is the webhook of GoCardless. The delivery is verified against the webhook secret of the
+    /// configured mode and only asks the host to read the billing requests it names, see
+    /// <see cref="GoCardlessWebhookEndpoint"/>.
+    /// </remarks>
+    /// <exception cref="InvalidOperationException">The <c>mode</c> setting is not understood.</exception>
+    public async Task<PluginReply> HandleAsync(PluginCall call, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(call);
+
+        var secret = GetConfig(WebhookSecretSetting(ConfiguredMode()))?.Trim();
+        return await new GoCardlessWebhookEndpoint(new GoCardlessWebhookReader(), secret, Logger).HandleAsync(call, ct);
     }
 
     /// <inheritdoc/>
@@ -708,6 +731,20 @@ public sealed class GoCardlessPaymentGateway
         {
             GoCardlessMode.Sandbox => GoCardlessConfigKeys.SandboxAccessToken,
             GoCardlessMode.Live => GoCardlessConfigKeys.LiveAccessToken,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown GoCardless mode."),
+        };
+    }
+
+    /// <summary>Gets the setting key that holds the webhook secret of a mode.</summary>
+    /// <param name="mode">The mode.</param>
+    /// <returns>The setting key.</returns>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="mode"/> is not a defined mode.</exception>
+    private static string WebhookSecretSetting(GoCardlessMode mode)
+    {
+        return mode switch
+        {
+            GoCardlessMode.Sandbox => GoCardlessConfigKeys.SandboxWebhookSecret,
+            GoCardlessMode.Live => GoCardlessConfigKeys.LiveWebhookSecret,
             _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unknown GoCardless mode."),
         };
     }

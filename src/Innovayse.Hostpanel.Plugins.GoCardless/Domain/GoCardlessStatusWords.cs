@@ -66,6 +66,22 @@ internal static class GoCardlessStatusWords
             ["funds_returned"] = GoCardlessRefundStatus.FundsReturned,
         };
 
+    /// <summary>The member of each event resource type for the exact word GoCardless sends; others are unknown.</summary>
+    private static readonly IReadOnlyDictionary<string, GoCardlessEventResource> EventResourceWords =
+        new Dictionary<string, GoCardlessEventResource>(StringComparer.Ordinal)
+        {
+            ["billing_requests"] = GoCardlessEventResource.BillingRequests,
+        };
+
+    /// <summary>The member of each event action for the exact word GoCardless sends; others are unknown.</summary>
+    private static readonly IReadOnlyDictionary<string, GoCardlessEventAction> EventActionWords =
+        new Dictionary<string, GoCardlessEventAction>(StringComparer.Ordinal)
+        {
+            ["fulfilled"] = GoCardlessEventAction.Fulfilled,
+            ["cancelled"] = GoCardlessEventAction.Cancelled,
+            ["failed"] = GoCardlessEventAction.Failed,
+        };
+
     /// <summary>
     /// Reads a payment status word such as <c>paid_out</c>. The word must match exactly: a word with a different case,
     /// with spaces around it, with a sign, a number, or several words in a list is not understood and answers
@@ -104,6 +120,24 @@ internal static class GoCardlessStatusWords
     public static GoCardlessMandateStatus Parse(string? raw, GoCardlessMandateStatus unknown)
     {
         return Read(MandateWords, raw, unknown);
+    }
+
+    /// <summary>Reads the resource type word of a webhook event, by the same exact match as a payment status word.</summary>
+    /// <param name="raw">The resource type word as GoCardless sent it; may be <see langword="null"/>.</param>
+    /// <param name="unknown">The member to answer for a word that is not understood.</param>
+    /// <returns>The member that names the word, or <paramref name="unknown"/>.</returns>
+    public static GoCardlessEventResource Parse(string? raw, GoCardlessEventResource unknown)
+    {
+        return Read(EventResourceWords, raw, unknown);
+    }
+
+    /// <summary>Reads the action word of a webhook event, by the same exact match as a payment status word.</summary>
+    /// <param name="raw">The action word as GoCardless sent it; may be <see langword="null"/>.</param>
+    /// <param name="unknown">The member to answer for a word that is not understood.</param>
+    /// <returns>The member that names the word, or <paramref name="unknown"/>.</returns>
+    public static GoCardlessEventAction Parse(string? raw, GoCardlessEventAction unknown)
+    {
+        return Read(EventActionWords, raw, unknown);
     }
 
     /// <summary>Looks a word up in the table of one enum.</summary>

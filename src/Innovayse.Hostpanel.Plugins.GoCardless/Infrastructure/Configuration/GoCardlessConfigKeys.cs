@@ -9,6 +9,12 @@ internal static class GoCardlessConfigKeys
     /// <summary>The GoCardless live access token, used in live mode; stored encrypted by the host.</summary>
     public const string LiveAccessToken = "live_access_token";
 
+    /// <summary>The secret of the sandbox webhook endpoint, used in sandbox mode; stored encrypted by the host.</summary>
+    public const string SandboxWebhookSecret = "sandbox_webhook_secret";
+
+    /// <summary>The secret of the live webhook endpoint, used in live mode; stored encrypted by the host.</summary>
+    public const string LiveWebhookSecret = "live_webhook_secret";
+
     /// <summary>The mode, <c>sandbox</c> or <c>live</c>.</summary>
     public const string Mode = "mode";
 
