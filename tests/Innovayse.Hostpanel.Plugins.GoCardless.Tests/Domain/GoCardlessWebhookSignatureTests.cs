@@ -25,7 +25,8 @@ public sealed class GoCardlessWebhookSignatureTests
     }
 
     /// <summary>A missing, blank, short, other-secret or other-body signature is refused.</summary>
-    /// <param name="signature">The signature header; <c>OTHER_SECRET</c> and <c>OTHER_BODY</c> stand for real ones.</param>
+    /// <param name="signature">The signature header; <c>OTHER_SECRET</c> and <c>OTHER_BODY</c>
+    /// stand for real ones.</param>
     [Theory]
     [InlineData(null)]
     [InlineData("")]
@@ -46,21 +47,22 @@ public sealed class GoCardlessWebhookSignatureTests
     }
 
     /// <summary>Only the end of a billing request that names it asks for a read.</summary>
-    /// <param name="resource">The event resource.</param>
-    /// <param name="action">The event action.</param>
+    /// <param name="resource">The name of the event resource.</param>
+    /// <param name="action">The name of the event action.</param>
     /// <param name="id">The billing request id.</param>
     /// <param name="expected">The order to read, or <see langword="null"/>.</param>
     [Theory]
-    [InlineData(GoCardlessEventResource.BillingRequests, GoCardlessEventAction.Fulfilled, "BRQ1", "BRQ1")]
-    [InlineData(GoCardlessEventResource.BillingRequests, GoCardlessEventAction.Cancelled, "BRQ1", "BRQ1")]
-    [InlineData(GoCardlessEventResource.BillingRequests, GoCardlessEventAction.Failed, "BRQ1", "BRQ1")]
-    [InlineData(GoCardlessEventResource.BillingRequests, GoCardlessEventAction.Unknown, "BRQ1", null)]
-    [InlineData(GoCardlessEventResource.Unknown, GoCardlessEventAction.Fulfilled, "BRQ1", null)]
-    [InlineData(GoCardlessEventResource.BillingRequests, GoCardlessEventAction.Fulfilled, null, null)]
-    [InlineData(GoCardlessEventResource.BillingRequests, GoCardlessEventAction.Fulfilled, " ", null)]
+    [InlineData("BillingRequests", "Fulfilled", "BRQ1", "BRQ1")]
+    [InlineData("BillingRequests", "Cancelled", "BRQ1", "BRQ1")]
+    [InlineData("BillingRequests", "Failed", "BRQ1", "BRQ1")]
+    [InlineData("BillingRequests", "Unknown", "BRQ1", null)]
+    [InlineData("Unknown", "Fulfilled", "BRQ1", null)]
+    [InlineData("BillingRequests", "Fulfilled", null, null)]
+    [InlineData("BillingRequests", "Fulfilled", " ", null)]
     public void OrderToRead_Event_NamesTheOrderOnlyWhenABillingRequestEnds(
-        GoCardlessEventResource resource, GoCardlessEventAction action, string? id, string? expected)
+        string resource, string action, string? id, string? expected)
     {
-        Assert.Equal(expected, new GoCardlessWebhookEvent(resource, action, id).OrderToRead);
+        Assert.Equal(expected, new GoCardlessWebhookEvent(
+            Enum.Parse<GoCardlessEventResource>(resource), Enum.Parse<GoCardlessEventAction>(action), id).OrderToRead);
     }
 }

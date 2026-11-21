@@ -113,8 +113,8 @@ public sealed class PluginManifestTests
     }
 
     /// <summary>
-    /// The settings are typed: both tokens and both webhook secrets are secrets, the mode and the currency are selects and the fallback is a
-    /// boolean that defaults to on, so a fresh install has the fallback enabled.
+    /// The settings are typed: both tokens and both webhook secrets are secrets, the mode and the currency are selects
+    /// and the fallback is a boolean that defaults to on, so a fresh install has the fallback enabled.
     /// </summary>
     [Fact]
     public void Manifest_Settings_AreTyped()
