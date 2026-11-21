@@ -756,12 +756,13 @@ public sealed class GoCardlessApiClientTests : IDisposable
             new GoCardlessPrefill(null, null, "Ada", "Lovelace", "GB", "+441234567890"),
             CancellationToken.None);
 
-        Assert.Equal(
+        // Compared as JSON, not as text: the serializer may escape the plus sign of the phone number.
+        var expected = JsonNode.Parse(
             "{\"billing_request_flows\":{\"redirect_uri\":\"https://shop.example.test/back\","
             + "\"exit_uri\":\"https://shop.example.test/back\",\"links\":{\"billing_request\":\"BRQ0000SYNTHETIC1\"},"
             + "\"prefilled_customer\":{\"given_name\":\"Ada\",\"family_name\":\"Lovelace\","
-            + "\"country_code\":\"GB\",\"phone_number\":\"+441234567890\"}}}",
-            Assert.Single(handler.Requests).Body);
+            + "\"country_code\":\"GB\",\"phone_number\":\"+441234567890\"}}}");
+        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(Assert.Single(handler.Requests).Body)));
     }
 
     /// <summary>A payment that saves its method writes the mandate request and the customer link after the payment.</summary>
