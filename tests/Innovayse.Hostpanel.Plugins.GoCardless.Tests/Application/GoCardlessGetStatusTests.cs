@@ -219,7 +219,11 @@ public sealed class GoCardlessGetStatusTests
 
         Assert.Equal(GatewayPaymentState.Paid, status.State);
         Assert.Equal(
-            new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, false), status.SavedMethod);
+            new SavedMethod(GoCardlessSamples.MandateId, "Synthetic Bank", "11", 0, 0, false)
+            {
+                Kind = SavedMethodKind.Mandate,
+            },
+            status.SavedMethod);
     }
 
     /// <summary>A payment that is not yet paid reads no mandate, so no method is reported with it.</summary>
