@@ -135,6 +135,13 @@ internal interface IGoCardlessApi
     /// <returns>The page.</returns>
     Task<GoCardlessPaymentPage> ListPaymentsAsync(string customerId, string? after, CancellationToken ct);
 
+    /// <summary>Lists one page of the billing requests of a customer, newest first.</summary>
+    /// <param name="customerId">The customer id.</param>
+    /// <param name="after">The cursor of the page to read, or <see langword="null"/> for the first page.</param>
+    /// <param name="ct">Cancellation token.</param>
+    /// <returns>The page.</returns>
+    Task<GoCardlessBillingRequestPage> ListBillingRequestsAsync(string customerId, string? after, CancellationToken ct);
+
     /// <summary>Cancels a billing request that has not been fulfilled.</summary>
     /// <param name="billingRequestId">The billing request id.</param>
     /// <param name="ct">Cancellation token.</param>

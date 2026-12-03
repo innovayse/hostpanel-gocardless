@@ -12,7 +12,7 @@ by instant bank payment or, when the bank cannot do that and the fallback is on,
 on request, cancels a payment that has not settled, keeps a client's bank debit mandate as a saved method that the host can charge later, and tells the host whether the access token works. It is an external plugin: a separate .NET class library that references only the published `Hostpanel.Sdk` package.
 
 - Plugin id: `gocardless`, type `Payment`, manifest version 2.
-- SDK: `Hostpanel.Sdk` **3.11.0** from nuget.org, pinned in `Directory.Packages.props`.
+- SDK: `Hostpanel.Sdk` **3.19.0** from nuget.org, pinned in `Directory.Packages.props`.
 - Target: `net8.0`.
 - API: GoCardless API, version header `GoCardless-Version: 2015-07-06`, `https://api.gocardless.com` (live) and `https://api-sandbox.gocardless.com` (sandbox).
 - License: proprietary, all rights reserved by Innovayse (see `LICENSE`).
@@ -51,8 +51,8 @@ A bank debit settles days after it is created, so the plugin reports a payment a
 | any status this plugin does not know | `Pending` | Never read as success. |
 | `cancelled` | `Declined` | The payment was cancelled. |
 | `customer_approval_denied` | `Declined` | The payer denied approval. |
-| `failed` | `Declined` | The payment failed. A warning is logged, because the host may have credited it earlier. |
-| `charged_back` | `Declined` | The money was taken back, so the payment is not paid. A warning is logged, because the host may have credited it earlier. |
+| `failed` | `Reversed` | The payment failed, possibly late, after it was confirmed. A warning is logged. A host that recorded the payment reverses it and reopens the invoice; to one that did not it is not paid. |
+| `charged_back` | `Reversed` | The payer had the money returned under the Direct Debit Guarantee. A warning is logged, and the host reverses a recorded payment as for `failed`. |
 
 The billing request comes first: `pending`, `ready_to_fulfil`, `fulfilling` and unknown statuses are `Pending` (the payment is not read), `cancelled` is `Declined`, and `fulfilled` names the payment that is then read.
 
@@ -64,7 +64,7 @@ When a paid billing request also created a mandate (the payer chose to save the 
 
 Status words are read by exact match with the snake case spelling GoCardless documents; a word with another case, a sign, spaces, a number or a list of words is unknown and so `Pending`.
 
-GoCardless can still report `failed` for a payment it confirmed, when a bank sends its failure late. The host stops asking once a payment is paid, so a failure after that is not seen by this plugin; when the plugin is asked again and sees `failed` or `charged_back`, it logs a warning.
+GoCardless can still report `failed` for a payment it confirmed, when a bank sends its failure late, and `charged_back` after it was paid out. The webhook (below) asks the host to read the order when that happens, and the status read then answers `Reversed` (SDK 3.19.0), so the host reverses the payment it recorded and reopens the invoice, once.
 
 ## Refunds
 
@@ -107,11 +107,11 @@ The sandbox host never receives the live token and the live host never receives 
 The plugin declares the `endpoints` capability and one callback route, `POST /webhook`, and no external origin. In GoCardless, create a webhook endpoint that points to the callback address of this route and save its secret in `sandbox_webhook_secret` or `live_webhook_secret`, for the mode that is active.
 A delivery is accepted only when its `Webhook-Signature` header is the HMAC-SHA256 of the raw body keyed with that secret, compared in constant time. A wrong signature is answered with 498, which GoCardless does not retry, an unreadable body with 400, and a missing secret with 503, so GoCardless delivers again once the secret is saved.
 The webhook never settles a payment. A `billing_requests` event with the action `fulfilled`, `cancelled` or `failed` makes the plugin ask the host to read that order now (`RequestOrderReadAsync`, with the billing request id of `links.billing_request`), and the host then calls `GetStatusAsync`, which reads GoCardless's own state. Every other event is acknowledged and ignored. A repeated delivery only repeats a harmless request. A host that cannot be asked to read an order still accepts the delivery and reads the order on its own schedule.
-Payment events are not used: a payment does not link back to its billing request, so the order cannot be found from them. A Direct Debit that fails days after it was submitted, and a failure after a payment was reported paid, are seen only when the host asks again.
+A `payments` event with the action `failed` or `charged_back` links only the payment (`links.payment`), and a payment does not link back to its billing request. The plugin therefore reads the payment (`GET /payments/{id}`), its mandate (`GET /mandates/{id}`) and the billing requests of the mandate's customer (`GET /billing_requests?customer=`, at most 10 pages), and asks the host to read the billing request whose `links.payment_request_payment` is the payment. Nothing from the delivery but the payment id is trusted, and the host reverses nothing until its own `GetStatusAsync` answers `Reversed`. A look-up that fails is answered with 503 so GoCardless delivers again; a payment from no billing request (a stored charge) asks for nothing. Other payment events are acknowledged and ignored.
 
 ## Not done yet
 
-- Webhook events for payments, mandates and refunds, which cannot be tied to an order without a link from a payment to its billing request, a reversal state after `Paid` and a hook to retry a failed debit (`POST /payments/{id}/actions/retry`) need an SDK change, tracked in `innovayse/hostpanel-sdk#95`.
+- Webhook events for mandates and refunds, a reversal of a stored charge (which the host does not track as a gateway order), and a hook to retry a failed debit (`POST /payments/{id}/actions/retry`) need an SDK change, tracked in `innovayse/hostpanel-sdk#95`.
 - A requested charge date on a stored charge, and fee and payout fields on the status (`GET /payouts`, `GET /payout_items`), need the same SDK change.
 - Other currencies than the one currency setting. The host asks `AcceptsCurrency` for hosted payments and stored charges alike, and `CreatePaymentAsync` is given no currency, so widening it would let an invoice in another currency be charged in the configured one. It needs an SDK change that tells the two apart.
 - GoCardless `instalment_schedules` for pre-agreed split payments, because the SDK has no contract for them. `subscriptions` are not used on purpose: the host owns the billing cycle and would bill twice.

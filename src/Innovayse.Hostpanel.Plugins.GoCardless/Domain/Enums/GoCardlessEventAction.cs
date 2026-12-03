@@ -15,6 +15,9 @@ internal enum GoCardlessEventAction
     /// <summary>The billing request was cancelled.</summary>
     Cancelled = 3,
 
-    /// <summary>The billing request failed.</summary>
+    /// <summary>The billing request failed, or the payment failed (also late, after it was confirmed).</summary>
     Failed = 4,
+
+    /// <summary>The payer had the payment returned under the Direct Debit Guarantee.</summary>
+    ChargedBack = 5,
 }

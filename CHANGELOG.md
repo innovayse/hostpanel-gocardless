@@ -6,6 +6,18 @@ All notable changes to this plugin are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.4.0]
+
+### Added
+
+- A payment that fails or is charged back after it was confirmed reopens the invoice (innovayse/hostpanel#1085). A signed `payments` webhook event with the action `failed` or `charged_back` is traced to its billing request at GoCardless (the payment, its mandate, then the billing requests of the customer, at most 10 pages) and the host is asked to read that order. A look-up that fails answers 503 so GoCardless retries. The webhook still reverses nothing itself.
+
+### Changed
+
+- `GetStatusAsync` reports a `failed` or `charged_back` payment as `GatewayPaymentState.Reversed` instead of `Declined`, so a host that recorded the payment reverses it and reopens the invoice once. A stored charge still reads these as `Declined`.
+- Built on `Hostpanel.Sdk` 3.19.0; `minHostVersion` is 0.12.0, the first host that ships it.
+
+
 ## [1.3.0]
 
 ### Added

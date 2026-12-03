@@ -162,6 +162,16 @@ internal static class GoCardlessEndpoints
         return after is null ? path : $"{path}&{GoCardlessMembers.After}={Uri.EscapeDataString(after)}";
     }
 
+    /// <summary>Gets the path and query that list one page of the billing requests of one customer.</summary>
+    /// <param name="customerId">The customer id; escaped so it can never change the query.</param>
+    /// <param name="after">The cursor of the page, or <see langword="null"/> for the first page; escaped.</param>
+    /// <returns>The path with the customer filter, the page size and the cursor.</returns>
+    public static string BillingRequestList(string customerId, string? after)
+    {
+        var path = $"{BillingRequests}?{CustomerFilter(customerId)}&{GoCardlessMembers.Limit}={ListLimit}";
+        return after is null ? path : $"{path}&{GoCardlessMembers.After}={Uri.EscapeDataString(after)}";
+    }
+
     /// <summary>Builds the query part that filters a list by customer.</summary>
     /// <param name="customerId">The customer id; escaped.</param>
     /// <returns>The query part.</returns>

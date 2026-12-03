@@ -56,6 +56,9 @@ internal static class GoCardlessOperations
     /// <summary>Listing the payments of a customer.</summary>
     public const string ListPayments = "list payments";
 
+    /// <summary>Listing the billing requests of a customer.</summary>
+    public const string ListBillingRequests = "list billing requests";
+
     /// <summary>Cancelling a billing request.</summary>
     public const string CancelBillingRequest = "cancel billing request";
 

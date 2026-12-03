@@ -11,4 +11,7 @@ internal enum GoCardlessEventResource
 
     /// <summary>A billing request, whose id is the gateway order id of this plugin.</summary>
     BillingRequests = 2,
+
+    /// <summary>A payment; its events link only the payment, not the billing request it was created from.</summary>
+    Payments = 3,
 }
