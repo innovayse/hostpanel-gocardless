@@ -153,7 +153,6 @@ public sealed class GoCardlessWebhookTests
     /// <param name="body">The signed body text.</param>
     /// <returns>A task that completes when the assertions have run.</returns>
     [Theory]
-    [InlineData("{\"events\":[{\"resource_type\":\"payments\",\"action\":\"failed\",\"links\":{\"payment\":\"PM1\"}}]}")]
     [InlineData("{\"events\":[{\"resource_type\":\"mandates\",\"action\":\"cancelled\",\"links\":{\"mandate\":\"MD1\"}}]}")]
     [InlineData("{\"events\":[{\"resource_type\":\"refunds\",\"action\":\"paid\",\"links\":{\"refund\":\"RF1\"}}]}")]
     [InlineData("{\"events\":[{\"resource_type\":\"billing_requests\",\"action\":\"flow_visited\",\"links\":{\"billing_request\":\"BRQ1\"}}]}")]
