@@ -329,6 +329,17 @@ internal sealed class GoCardlessApiClient : IGoCardlessApi
     }
 
     /// <inheritdoc/>
+    /// <exception cref="GoCardlessApiException">GoCardless refused the call or could not be reached.</exception>
+    public async Task<GoCardlessBillingRequestPage> ListBillingRequestsAsync(
+        string customerId, string? after, CancellationToken ct)
+    {
+        const string operation = GoCardlessOperations.ListBillingRequests;
+        var path = GoCardlessEndpoints.BillingRequestList(customerId, after);
+        var text = await SendAsync(HttpMethod.Get, path, operation, null, null, ct);
+        return Read<GoCardlessBillingRequestListWire>(text, null, operation).ToDomain();
+    }
+
+    /// <inheritdoc/>
     /// <exception cref="GoCardlessApiException">GoCardless refused the call for another reason, or could not be reached.</exception>
     public Task<bool> CancelBillingRequestAsync(string billingRequestId, CancellationToken ct)
     {

@@ -24,6 +24,16 @@ internal static class WebhookCalls
             + "\",\"links\":{\"billing_request\":\"" + billingRequestId + "\"}}]}";
     }
 
+    /// <summary>A delivery with one payment event, which links only the payment, as GoCardless documents it.</summary>
+    /// <param name="action">The event action, for example <c>charged_back</c>.</param>
+    /// <param name="paymentId">The payment id the event links to.</param>
+    /// <returns>The body text.</returns>
+    public static string PaymentEvent(string action, string paymentId)
+    {
+        return "{\"events\":[{\"id\":\"EV2\",\"resource_type\":\"payments\",\"action\":\"" + action
+            + "\",\"links\":{\"payment\":\"" + paymentId + "\",\"parent_event\":\"EV1\"}}]}";
+    }
+
     /// <summary>Signs a body the way GoCardless does.</summary>
     /// <param name="body">The body text.</param>
     /// <param name="secret">The secret to sign with.</param>

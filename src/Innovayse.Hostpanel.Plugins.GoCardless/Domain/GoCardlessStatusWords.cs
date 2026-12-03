@@ -71,6 +71,7 @@ internal static class GoCardlessStatusWords
         new Dictionary<string, GoCardlessEventResource>(StringComparer.Ordinal)
         {
             ["billing_requests"] = GoCardlessEventResource.BillingRequests,
+            ["payments"] = GoCardlessEventResource.Payments,
         };
 
     /// <summary>The member of each event action for the exact word GoCardless sends; others are unknown.</summary>
@@ -80,6 +81,7 @@ internal static class GoCardlessStatusWords
             ["fulfilled"] = GoCardlessEventAction.Fulfilled,
             ["cancelled"] = GoCardlessEventAction.Cancelled,
             ["failed"] = GoCardlessEventAction.Failed,
+            ["charged_back"] = GoCardlessEventAction.ChargedBack,
         };
 
     /// <summary>

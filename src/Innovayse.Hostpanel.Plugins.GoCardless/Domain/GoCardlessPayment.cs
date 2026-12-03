@@ -18,8 +18,17 @@ namespace Innovayse.Hostpanel.Plugins.GoCardless.Domain;
 /// The host's idempotency key of a stored charge, kept in the metadata of the payment so the charge can be found again,
 /// or <see langword="null"/> for a payment that is not one.
 /// </param>
+/// <param name="MandateId">
+/// The id of the mandate the payment is taken against, or <see langword="null"/> when GoCardless did not report it.
+/// </param>
 internal sealed record GoCardlessPayment(
-    string? Id, string? Status, long? Amount, long? AmountRefunded, string? CurrencyCode, string? ChargeKey = null)
+    string? Id,
+    string? Status,
+    long? Amount,
+    long? AmountRefunded,
+    string? CurrencyCode,
+    string? ChargeKey = null,
+    string? MandateId = null)
 {
     /// <summary>
     /// Tells whether this answer is for the payment that was asked about. Every use of an answer checks it first, so an

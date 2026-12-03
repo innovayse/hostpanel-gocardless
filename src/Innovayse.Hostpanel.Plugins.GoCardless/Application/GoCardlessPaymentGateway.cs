@@ -258,7 +258,8 @@ public sealed class GoCardlessPaymentGateway
         ArgumentNullException.ThrowIfNull(call);
 
         var secret = GetConfig(WebhookSecretSetting(ConfiguredMode()))?.Trim();
-        return await new GoCardlessWebhookEndpoint(new GoCardlessWebhookReader(), secret, Logger).HandleAsync(call, ct);
+        return await new GoCardlessWebhookEndpoint(new GoCardlessWebhookReader(), secret, Logger, CreateClient)
+            .HandleAsync(call, ct);
     }
 
     /// <inheritdoc/>

@@ -20,6 +20,7 @@ internal sealed record GoCardlessEventWire(
         return new GoCardlessWebhookEvent(
             GoCardlessStatusWords.Parse(ResourceType, GoCardlessEventResource.Unknown),
             GoCardlessStatusWords.Parse(Action, GoCardlessEventAction.Unknown),
-            Links?.BillingRequest);
+            Links?.BillingRequest,
+            Links?.Payment);
     }
 }

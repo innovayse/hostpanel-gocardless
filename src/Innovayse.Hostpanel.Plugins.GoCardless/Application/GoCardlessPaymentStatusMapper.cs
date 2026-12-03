@@ -15,9 +15,10 @@ internal static class GoCardlessPaymentStatusMapper
     /// checks out: it is the payment that was asked for, its currency is one the plugin knows and its amount is a known
     /// positive number. Otherwise the payment is pending, which credits nothing, so a half-readable answer never pays
     /// an invoice. <c>pending_customer_approval</c>, <c>pending_submission</c>, <c>submitted</c> and any status this
-    /// plugin does not know are pending. <c>cancelled</c>, <c>customer_approval_denied</c>, <c>failed</c> and
-    /// <c>charged_back</c> are declined; the last two are also logged as a warning, because the host may have credited
-    /// the payment when it was confirmed.
+    /// plugin does not know are pending. <c>cancelled</c> and <c>customer_approval_denied</c> are declined.
+    /// <c>failed</c> and <c>charged_back</c> are reversed, because GoCardless reaches them also after a payment was
+    /// confirmed (a late failure, a Direct Debit Guarantee claim): a host that recorded the payment reverses it and
+    /// reopens the invoice, and to one that did not it is simply not paid. They are logged as a warning.
     /// </summary>
     /// <param name="payment">The payment as GoCardless reports it.</param>
     /// <param name="requestedId">The payment id the billing request names.</param>
@@ -47,12 +48,13 @@ internal static class GoCardlessPaymentStatusMapper
                 return MapSettled(payment, requestedId, status, logger);
             case GoCardlessPaymentStatus.Failed:
             case GoCardlessPaymentStatus.ChargedBack:
+                // A bank debit can fail late or be charged back after it was confirmed, so the money is taken back. The
+                // host reverses a payment it recorded only on this answer; one it never recorded stays unpaid.
                 logger.LogWarning(
-                    "GoCardless payment {PaymentId} is now {Status}; if the host credited it earlier, "
-                    + "that credit needs a look",
+                    "GoCardless payment {PaymentId} is now {Status}, so it is reported as reversed",
                     requestedId,
                     status);
-                return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, payment.Status);
+                return new GatewayPaymentStatus(GatewayPaymentState.Reversed, null, payment.Status);
             case GoCardlessPaymentStatus.Cancelled:
             case GoCardlessPaymentStatus.CustomerApprovalDenied:
                 return new GatewayPaymentStatus(GatewayPaymentState.Declined, null, payment.Status);

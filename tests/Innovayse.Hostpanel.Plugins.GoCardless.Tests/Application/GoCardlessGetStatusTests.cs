@@ -120,7 +120,8 @@ public sealed class GoCardlessGetStatusTests
     }
 
     /// <summary>
-    /// A failed or charged back payment is declined and warned about, since the host may have credited it earlier.
+    /// A failed or charged back payment is reported as reversed, with the raw status as the reason, and warned about:
+    /// GoCardless reaches both also after a payment was confirmed, so a host that recorded it reverses it.
     /// </summary>
     /// <param name="raw">The GoCardless payment status.</param>
     /// <param name="named">The status as the warning names it.</param>
@@ -128,18 +129,19 @@ public sealed class GoCardlessGetStatusTests
     [Theory]
     [InlineData("failed", "Failed")]
     [InlineData("charged_back", "ChargedBack")]
-    public async Task GetStatusAsync_FailedOrChargedBackPayment_ReportsDeclinedAndWarns(string raw, string named)
+    public async Task GetStatusAsync_FailedOrChargedBackPayment_ReportsReversedAndWarns(string raw, string named)
     {
         using var harness = new GatewayHarness();
         GivenAPayment(harness, GoCardlessSamples.Payment(raw));
 
         var status = await StatusAsync(harness);
 
-        Assert.Equal(GatewayPaymentState.Declined, status.State);
+        Assert.Equal(GatewayPaymentState.Reversed, status.State);
+        Assert.Equal(raw, status.RawStatus);
         Assert.Null(status.TransactionId);
         Assert.True(Warned(harness, GoCardlessSamples.PaymentId));
         Assert.True(Warned(harness, named));
-        Assert.True(Warned(harness, "credited it earlier"));
+        Assert.True(Warned(harness, "reported as reversed"));
     }
 
     /// <summary>A billing request the payer has not finished is pending and the payment is not read.</summary>

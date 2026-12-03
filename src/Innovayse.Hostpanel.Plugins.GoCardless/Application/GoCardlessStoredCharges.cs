@@ -155,7 +155,7 @@ internal sealed class GoCardlessStoredCharges
         return status.State switch
         {
             GatewayPaymentState.Paid => StoredChargeOutcome.Succeeded,
-            GatewayPaymentState.Declined => StoredChargeOutcome.Declined,
+            GatewayPaymentState.Declined or GatewayPaymentState.Reversed => StoredChargeOutcome.Declined,
             GatewayPaymentState.Pending => StoredChargeOutcome.Pending,
             _ => throw new ArgumentOutOfRangeException(nameof(status), status.State, "Unknown payment state."),
         };
